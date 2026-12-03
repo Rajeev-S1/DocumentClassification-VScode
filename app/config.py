@@ -13,7 +13,7 @@ _lock = threading.Lock()
 
 DEFAULT_CONFIG = {
     "output_dir": str(Path.home() / "DocClassifierOutput"),
-    "split_mode": "by_label",            # by_label: one PDF per type | by_group: one PDF per run of consecutive pages
+    "split_mode": "by_label",            # retained for report compatibility; outputs are segmented per document
     "overwrite_existing": False,         # False -> <name>_2, <name>_3 ... when the output folder already exists
     "save_blank_pages": True,
     "merge_unknown_into_others": False,  # True -> UNKNOWN pages are saved in the 'others' folder

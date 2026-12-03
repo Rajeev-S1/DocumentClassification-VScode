@@ -14,6 +14,7 @@ except ImportError:
 
 from . import config as cfgmod
 from . import convert, engine, pdf_output
+from .segmentation import segment_pages
 
 log = logging.getLogger("docapp.jobs")
 ROOT = Path(__file__).resolve().parent.parent
@@ -143,12 +144,18 @@ class JobManager:
             job["done_pages"] = i + 1
             log.info("job %s page %d/%d -> %s (%.2f, %s) %.1fs", job["id"], i + 1, len(doc), r["label"], r["evidence_score"], r["status"], r.get("total_time", 0))
         doc.close()
-        job_dir, files = pdf_output.write_outputs(pdf_path, results, out_root, cfg, name=Path(job["filename"]).stem)
+        page_groups = segment_pages(results)
+        log.info("job %s segmented into %d document(s): %s", job["id"], len(page_groups), page_groups)
+        job_dir, files = pdf_output.write_outputs(
+            pdf_path, results, out_root, cfg, name=Path(job["filename"]).stem, groups=page_groups
+        )
         job["finished"] = time.time(); job["seconds"] = round(job["finished"] - job["started"], 1)
         summary = dict(file=job["filename"], total_pages=len(results), counts=job["counts"], seconds=job["seconds"],
                        source_format=job["source_format"], converted_with=job["converted_with"], password_protected=job["needs_password"],
                        image_model=engine.IMAGE.status(), config_used=dict(weights=cfg["weights"], thresholds=cfg["thresholds"], split_mode=cfg["split_mode"]))
-        json_path = pdf_output.write_json_report(out_root, job_dir, job["filename"], results, files, summary, cfg)
+        json_path = pdf_output.write_json_report(
+            out_root, job_dir, job["filename"], results, files, summary, cfg, groups=page_groups
+        )
         job.update(job_dir=str(job_dir), json_report=str(json_path), files=files, status="done")
         log.info("job %s done in %.1fs -> %s (JSON: %s)", job["id"], job["seconds"], job_dir, json_path)
 

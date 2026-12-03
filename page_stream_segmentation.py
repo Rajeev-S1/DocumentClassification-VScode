@@ -27,8 +27,6 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Optional
 
-from app.core.logger import logger, make_buffered_logger, flush_buffered_logger
-
 # ---------------------------------------------------------------------------
 # Segmentation heuristics shared by the pipeline and standalone use cases
 # ---------------------------------------------------------------------------
@@ -1136,6 +1134,7 @@ def run_segmentation(
         }
     """
     import time as _time
+    from app.core.logger import logger, make_buffered_logger, flush_buffered_logger
 
     def _seg_log(phase, description, status="Completed", decision="",
                  input_summary="", output_summary="", error="",

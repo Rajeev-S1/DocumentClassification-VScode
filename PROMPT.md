@@ -36,13 +36,13 @@ System labels: BLANK_PAGE, UNKNOWN, ERROR.
 
 ## Output
 Frontend asks for an output folder. For each uploaded PDF create `<output>/<pdf name>/` (suffix _2, _3 if it exists unless overwrite is on),
-and inside it one folder per detected type containing `<type>_document.pdf` with that type's pages in original order
-(aadhaar/aadhaar_document.pdf, pan/pan_document.pdf, ...). Also blank_pages/, unknown/, errors/ folders. Do NOT create any .txt report files.
+and inside it one PDF per detected document, preserving page order. Use folders by document type; give repeated documents unique filenames
+(invoice/invoice_document_1.pdf, invoice/invoice_document_2.pdf, ...). Pages of a continuing document stay in one PDF, while distinct
+documents never merge solely because they share a type. Keep blank, UNKNOWN, ERROR, and uncertain pages separate. Also create
+blank_pages/, unknown/, errors/ folders as needed. Do NOT create any .txt report files.
 Write ONE document-wise JSON file directly in the main output folder, named `<pdf name>.json`: file info, total pages/documents, pages per type,
-then `documents[]` (one per run of consecutive pages of the same type: type, pages, page range, average/min evidence score, needs_review,
+then `documents[]` (one per detected document: type, pages, page range, average/min evidence score, needs_review,
 output file, and per-page details incl. matched keywords and optional OCR text, controlled by a config option).
-Option: split_mode "by_group" (one PDF per run of consecutive pages).
-
 ## Backend API (FastAPI, bound to 127.0.0.1)
 GET/PUT /api/config (the 4 values), GET /api/categories, GET /api/health (image-model status), POST /api/validate-path,
 POST /api/jobs (multipart files + output_dir), GET /api/jobs, GET /api/jobs/{id}, GET /api/jobs/{id}/report. One background worker processes jobs sequentially with page-level progress.

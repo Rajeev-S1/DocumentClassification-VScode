@@ -22,15 +22,17 @@ Logs are created automatically in `logs/`: `setup.log`, `start.log`, `app.log`.
 <output folder>/
     <pdf name>.json                     ONE document-wise JSON report (no .txt files are created)
     <pdf name>/
-        aadhaar/aadhaar_document.pdf    all Aadhaar pages, in original order
-        pan/pan_document.pdf
-        invoice/invoice_document.pdf  ...
+        invoice/invoice_document_1.pdf  one PDF per detected invoice
+        invoice/invoice_document_2.pdf  ...
+        aadhaar/aadhaar_document.pdf    a multi-page Aadhaar document stays together
         blank_pages/  unknown/  errors/
 ```
-`split_mode = by_group` makes one PDF per run of consecutive pages (`aadhaar_document_1.pdf`, `_2.pdf`, ...).
+Pages are segmented into separate documents before output generation. Continuation requires document-specific evidence
+such as a matching document number, sequential page numbering, a continuation marker, or a continuing table; pages are
+not merged just because their predicted type matches. Blank, UNKNOWN, ERROR, and uncertain pages remain separate.
 
-JSON layout: `file`, `total_pages`, `total_documents`, `pages_per_type`, `output_folder`, then `documents[]`. Each document
-(a run of consecutive pages of one type) has `document_type`, `pages`, `page_range`, `evidence_score_avg/min`, `needs_review`,
+JSON layout: `file`, `total_pages`, `total_documents`, `pages_per_type`, `output_folder`, then `documents[]`. Each detected document
+(one or more consecutive pages of one type) has `document_type`, `pages`, `page_range`, `evidence_score_avg/min`, `needs_review`,
 `output_file` and `page_details[]` (evidence score, status, matched keywords, OCR text). Turn the OCR text off in Configuration
 (`json_include_ocr_text`) for smaller files.
 
@@ -57,7 +59,7 @@ OCR_WEIGHT        = 0.60   how much the OCR keywords count
 UNKNOWN_THRESHOLD = 0.35   best score below this -> UNKNOWN
 REVIEW_MARGIN     = 0.08   top two types closer than this -> REVIEW REQUIRED
 ```
-All other settings (keywords, folder names, blank rule, split mode, ...) are fixed defaults in the code (`app/config.py`, `app/categories.py`).
+All other settings (keywords, folder names, blank rule, ...) are fixed defaults in the code (`app/config.py`, `app/categories.py`).
 
 ## Logs
 Stored automatically in the `logs` folder: `setup.log` (setup.bat), `start.log` (start.bat), `app.log` (the application: jobs, pages, errors).
