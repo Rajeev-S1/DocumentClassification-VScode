@@ -1,0 +1,8 @@
+1. Supported document types
+Category	Document types
+Financial	Invoice, Credit Note, Debit Note, Receipt
+Procurement	Purchase Order, Quotation, Vendor Agreement
+Identity	Aadhaar, PAN Card, Passport, Driving Licence
+Banking	Bank Statement, Cancelled Cheque
+Logistics	Delivery Challan, E-Way Bill, Lorry Receipt
+Supporting	Address Proof, Payment Proof, Declaration, Others
