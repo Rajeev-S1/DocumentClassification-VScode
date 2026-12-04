@@ -33,6 +33,19 @@ def strip_ignored(norm_text, patterns):
     return re.sub(r"\s+", " ", norm_text).strip()
 
 
+def document_title(raw_text):
+    """Return the invoice/PO type when its title appears near the start of OCR text."""
+    for line in str(raw_text).splitlines()[:8]:
+        line = line.strip()
+        if re.fullmatch(r"(?:tax\s+)?invoice(?:\s*(?:#|number|no\.?)\s*.*)?", line, re.IGNORECASE):
+            return "invoice"
+        if re.fullmatch(r"purchase\s+order(?:\s+(?:#|number|no\.?)\s*.*)?", line, re.IGNORECASE):
+            return "purchase_order"
+        if re.fullmatch(r"PO\s*#(?:\s+.*)?", line, re.IGNORECASE):
+            return "purchase_order"
+    return None
+
+
 def kw_match(norm_text, compact_text, phrase):
     """Whole-word match (so 'pay' does not match 'payment'); spaces-removed fallback for long phrases (OCR drops spaces)."""
     p = normalize_text(phrase)
@@ -47,10 +60,15 @@ def kw_match(norm_text, compact_text, phrase):
 def text_evidence(raw_text, cfg):
     norm = strip_ignored(normalize_text(raw_text), cfg["ignore_phrases"])
     compact = norm.replace(" ", "")
+    title = document_title(raw_text)
     scores, matched = {}, {}
     for label in LABELS:
         entry = cfg["keywords"][label]
         m = {w: wt for w, wt in entry["keywords"].items() if kw_match(norm, compact, w)}
+        if label == "purchase_order" and title != "purchase_order":
+            m = {}
+        elif label == title:
+            m["document title"] = 4
         matched[label] = m
         scores[label] = min(sum(m.values()) / entry["scale"], 1.0)
     return scores, matched
@@ -235,9 +253,13 @@ def combine(image_scores, ocr_scores, cfg):
     return dict(sorted(final.items(), key=lambda x: x[1], reverse=True))
 
 
-def decide(final, matched, cfg):
+def decide(final, matched, cfg, preferred_label=None):
     t = cfg["thresholds"]
     ranked = list(final.items()); best, score = ranked[0]; second, s2 = ranked[1]
+    if preferred_label is not None:
+        score = final[preferred_label]
+        status = "HIGH EVIDENCE" if score >= t["high"] else "MEDIUM EVIDENCE" if score >= t["medium"] else "LOW EVIDENCE"
+        return preferred_label, score, status, "selected by strong image evidence"
     if not any(matched[l] for l in LABELS):
         return "UNKNOWN", score, "LOW EVIDENCE", "no keyword matched any known document type"
     if score < t["unknown"]:
@@ -270,7 +292,16 @@ def classify_page(image, cfg):
     if m["enabled"] and not (skip_at > 0 and max(ocr_scores.values()) >= skip_at) and IMAGE.state == "ready":
         ti = time.perf_counter(); image_scores = IMAGE.predict(image); image_time = time.perf_counter() - ti
     final = combine(image_scores, ocr_scores, cfg)
-    label, score, status, reason = decide(final, matched, cfg)
+    preferred_label = None
+    if image_scores:
+        image_label, image_score = max(
+            ((label, score) for label, score in image_scores.items() if label in LABELS),
+            key=lambda item: item[1],
+            default=(None, 0.0),
+        )
+        if image_label is not None and image_score >= 0.85 and max(ocr_scores.values(), default=0.0) < 0.70:
+            preferred_label = image_label
+    label, score, status, reason = decide(final, matched, cfg, preferred_label)
     top = sorted((image_scores or {}).items(), key=lambda x: x[1], reverse=True)[:5]
     return dict(base, label=label, evidence_score=round(score, 4), status=status, reason=reason, image_top=top,
                 matched={k: v for k, v in matched.items() if v}, ocr_scores={k: round(v, 3) for k, v in ocr_scores.items() if v},

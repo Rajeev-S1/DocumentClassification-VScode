@@ -9,6 +9,7 @@ from page_stream_segmentation import (
     has_grand_total,
     score_pair,
 )
+from .engine import document_title
 
 
 _IDENTIFIER_PATTERNS = {
@@ -37,7 +38,7 @@ _START_PATTERNS = {
     "credit_note": r"\bcredit\s*(?:note|memo)\b",
     "debit_note": r"\bdebit\s*(?:note|memo)\b",
     "receipt": r"\b(?:payment\s+)?receipt\b",
-    "purchase_order": r"\b(?:purchase\s+order|p\.?\s*o\.?\s*(?:number|no\.?|#))\b",
+    "purchase_order": r"\b(?:purchase\s+order|po\s*#)\b",
     "quotation": r"\b(?:quotation|quote)\b",
     "vendor_agreement": r"\b(?:vendor|supplier|service)?\s*(?:agreement|contract)\b",
     "aadhaar": r"\b(?:aadhaar|aadhar)\b",
@@ -106,7 +107,14 @@ def _has_start_cue(label, text):
 
 def _starts_with_document_heading(label, text):
     opening_lines = "\n".join(text.splitlines()[:6])
-    return _has_start_cue(label, opening_lines)
+    return document_title(opening_lines) is not None or _has_start_cue(label, opening_lines)
+
+
+def _has_any_document_heading(text):
+    if document_title(text):
+        return True
+    opening_lines = "\n".join(text.splitlines()[:8])
+    return any(re.search(pattern, opening_lines, re.IGNORECASE) for pattern in _START_PATTERNS.values())
 
 
 def _page_number_continues(text_a, text_b):
@@ -117,6 +125,51 @@ def _page_number_continues(text_a, text_b):
         and number_a[1] == number_b[1]
         and number_b[0] == number_a[0] + 1
     )
+
+
+def _page_number_only(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return bool(lines) and len(lines) <= 3 and all(
+        re.fullmatch(r"(?:page\s*)?\d+(?:\s*(?:of|/)\s*\d+)?", line, re.IGNORECASE)
+        for line in lines
+    )
+
+
+def inherit_continuation_types(results):
+    """Inherit the prior type only for weak pages with continuation evidence."""
+    for index in range(1, len(results)):
+        previous, current = results[index - 1], results[index]
+        if previous.get("label") in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
+            continue
+        if current.get("label") in ("BLANK_PAGE", "ERROR"):
+            continue
+
+        text_a, text_b = _text(previous), _text(current)
+        if not text_b.strip() or _has_any_document_heading(text_b):
+            continue
+        if max((current.get("ocr_scores") or {}).values(), default=0.0) >= 0.70:
+            continue
+
+        id_a, id_b = _identifier(previous["label"], text_a), _identifier(current["label"], text_b)
+        if previous["label"] == current["label"] and id_a and id_b and id_a != id_b:
+            continue
+        opening_lines = "\n".join(text_b.splitlines()[:5])
+        closing_lines = "\n".join(text_a.splitlines()[-3:])
+        has_continuation_marker = bool(
+            re.search(CONTINUED_PATTERN, opening_lines, re.IGNORECASE)
+            or re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE)
+        )
+        if not (
+            _page_number_only(text_b)
+            or _page_number_continues(text_a, text_b)
+            or has_continuation_marker
+            or _table_continues(text_a, text_b)
+        ):
+            continue
+
+        current["label"] = previous["label"]
+        current["continuation_inherited"] = True
+    return results
 
 
 def _continues(previous, current):
@@ -169,7 +222,9 @@ def _continues(previous, current):
         continued = bool(re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE))
     if continued:
         return True
-    return _table_continues(text_a, text_b)
+    if _table_continues(text_a, text_b):
+        return True
+    return not previous_complete and not _has_any_document_heading(text_b)
 
 
 def segment_pages(results):
@@ -178,7 +233,9 @@ def segment_pages(results):
         return []
     groups = [[0]]
     for index in range(1, len(results)):
-        if _continues(results[index - 1], results[index]):
+        if results[index].get("continuation_inherited") and results[index - 1].get("label") == results[index].get("label"):
+            groups[-1].append(index)
+        elif _continues(results[index - 1], results[index]):
             groups[-1].append(index)
         else:
             groups.append([index])

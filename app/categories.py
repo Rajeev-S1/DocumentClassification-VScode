@@ -39,9 +39,8 @@ DEFAULT_KEYWORDS = {
         "paid by": 2, "total": 1, "cashier": 2}},
 
     "purchase_order": {"scale": 10, "keywords": {
-        "purchase order": 5, "purchase order number": 5, "purchase order no": 5, "po number": 5, "po no": 5,
-        "order date": 4, "ordered quantity": 3, "supplier": 2, "unit price": 2, "delivery date": 2, "purchase": 1,
-        "invoice": 0.2}},
+        "purchase order": 5, "purchase order number": 5, "purchase order no": 5,
+        "order date": 4, "ordered quantity": 3, "supplier": 2, "unit price": 2, "delivery date": 2}},
     "quotation": {"scale": 10, "keywords": {
         "quotation": 6, "quotation no": 5, "quote no": 5, "quote number": 5, "quotation date": 4, "valid until": 3,
         "validity": 3, "quoted price": 3, "estimated cost": 3, "estimate": 2, "proforma": 2, "prepared for": 2,
