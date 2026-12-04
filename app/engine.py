@@ -14,7 +14,7 @@ try:
 except ImportError:                      # older PyMuPDF
     import fitz as pymupdf
 
-from .categories import LABELS
+from .categories import DOCUMENT_TITLES, LABELS, REFERENCE_KEYWORDS
 
 log = logging.getLogger("docapp.engine")
 
@@ -34,15 +34,36 @@ def strip_ignored(norm_text, patterns):
 
 
 def document_title(raw_text):
-    """Return the invoice/PO type when its title appears near the start of OCR text."""
+    """Find the earliest supported document title in the first eight OCR lines."""
     for line in str(raw_text).splitlines()[:8]:
-        line = line.strip()
-        if re.fullmatch(r"(?:tax\s+)?invoice(?:\s*(?:#|number|no\.?)\s*.*)?", line, re.IGNORECASE):
-            return "invoice"
-        if re.fullmatch(r"purchase\s+order(?:\s+(?:#|number|no\.?)\s*.*)?", line, re.IGNORECASE):
-            return "purchase_order"
-        if re.fullmatch(r"PO\s*#(?:\s+.*)?", line, re.IGNORECASE):
-            return "purchase_order"
+        normalized = normalize_text(line)
+        compact_normalized = normalized.replace(" ", "")
+        candidates = []
+        for label, phrases in DOCUMENT_TITLES.items():
+            is_reference_line = any(
+                re.search(
+                    r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, normalize_text(reference).split())) + r"(?![a-z0-9])",
+                    normalized,
+                )
+                for reference in REFERENCE_KEYWORDS.get(label, {})
+            )
+            if is_reference_line:
+                continue
+            for phrase in phrases:
+                phrase = normalize_text(phrase)
+                match = re.search(
+                    r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, phrase.split())) + r"(?![a-z0-9])",
+                    normalized,
+                )
+                if match:
+                    candidates.append((match.start(), -len(phrase), label))
+                elif len(phrase.replace(" ", "")) >= 5 and compact_normalized.endswith(phrase.replace(" ", "")):
+                    candidates.append((len(normalized) - len(phrase), -len(phrase), label))
+        po_title = re.search(r"(?<![A-Z0-9])PO\s*#", line, re.IGNORECASE)
+        if po_title:
+            candidates.append((po_title.start(), -4, "purchase_order"))
+        if candidates:
+            return min(candidates)[2]
     return None
 
 
@@ -57,20 +78,56 @@ def kw_match(norm_text, compact_text, phrase):
     return " " in p and len(c) >= 8 and c in compact_text
 
 
+def _receipt_bonus_applies(norm_text, compact_text, title):
+    receipt_phrases = ("thank you", "visit again", "paid by")
+    invoice_markers = ("gstin", "invoice no", "invoice number", "bill to")
+    return (
+        title != "invoice"
+        and all(kw_match(norm_text, compact_text, phrase) for phrase in receipt_phrases)
+        and not any(kw_match(norm_text, compact_text, marker) for marker in invoice_markers)
+    )
+
+
+def _classification_text(raw_text):
+    lines = []
+    for line in str(raw_text).splitlines():
+        line = re.sub(r"\bsynthetic\s+sample\b", " ", line, flags=re.IGNORECASE)
+        if re.fullmatch(r"\s*(?:page\s*)?\d+(?:\s*(?:of|/)\s*\d+)?\s*", line, re.IGNORECASE):
+            continue
+        if re.fullmatch(r"\s*(?:x{2,}\s*)+\s*", line, re.IGNORECASE):
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def text_evidence(raw_text, cfg):
-    norm = strip_ignored(normalize_text(raw_text), cfg["ignore_phrases"])
+    norm = strip_ignored(normalize_text(_classification_text(raw_text)), cfg["ignore_phrases"])
     compact = norm.replace(" ", "")
     title = document_title(raw_text)
+    receipt_bonus = _receipt_bonus_applies(norm, compact, title)
     scores, matched = {}, {}
     for label in LABELS:
         entry = cfg["keywords"][label]
-        m = {w: wt for w, wt in entry["keywords"].items() if kw_match(norm, compact, w)}
-        if label == "purchase_order" and title != "purchase_order":
-            m = {}
-        elif label == title:
+        keywords = dict(entry["keywords"])
+        if label in ("purchase_order", "eway_bill") and title != label:
+            keywords = {}
+        if label == "invoice" and title != label:
+            keywords.pop("invoice", None)
+            keywords.pop("tax invoice", None)
+        if label == "delivery_challan" and title != label:
+            keywords.pop("delivery challan", None)
+            keywords.pop("delivery note", None)
+        if title == label:
+            keywords.update(REFERENCE_KEYWORDS.get(label, {}))
+        m = {w: wt for w, wt in keywords.items() if kw_match(norm, compact, w)}
+        if label == title:
             m["document title"] = 4
         matched[label] = m
-        scores[label] = min(sum(m.values()) / entry["scale"], 1.0)
+        keyword_score = sum(weight for word, weight in m.items() if word != "document title")
+        score = keyword_score / entry["scale"] + (0.4 if label == title else 0.0)
+        if label == "receipt" and receipt_bonus:
+            score += 0.3
+        scores[label] = min(score, 1.0)
     return scores, matched
 
 
@@ -79,6 +136,7 @@ def ink_ratio(image):
     """Share of clearly-dark pixels vs the LOCAL background (robust to shadows/tints), ignoring a 6% border."""
     g = np.asarray(image.convert("L").resize((300, max(1, int(300 * image.height / image.width)))), dtype=np.uint8)
     h, w = g.shape; g = g[int(h * .06):max(int(h * .94), int(h * .06) + 1), int(w * .06):max(int(w * .94), int(w * .06) + 1)]
+    g = cv2.medianBlur(g, 3)
     bg = cv2.medianBlur(g, 31)
     return float(((bg.astype(np.int16) - g.astype(np.int16)) > 40).mean())
 
@@ -253,9 +311,27 @@ def combine(image_scores, ocr_scores, cfg):
     return dict(sorted(final.items(), key=lambda x: x[1], reverse=True))
 
 
-def decide(final, matched, cfg, preferred_label=None):
+def decide(
+    final,
+    matched,
+    cfg,
+    preferred_label=None,
+    text_scores=None,
+    title_label=None,
+    receipt_bonus=False,
+):
     t = cfg["thresholds"]
     ranked = list(final.items()); best, score = ranked[0]; second, s2 = ranked[1]
+    if text_scores:
+        text_label = max(text_scores, key=text_scores.get)
+        text_score = text_scores[text_label]
+        if (
+            title_label == text_label and text_score >= 0.90
+        ) or (
+            receipt_bonus and text_label == "receipt" and text_score >= 0.90
+        ):
+            reason = "strong document-title text evidence" if title_label == text_label else "strong receipt text evidence"
+            return text_label, text_score, "HIGH EVIDENCE", reason
     if preferred_label is not None:
         score = final[preferred_label]
         status = "HIGH EVIDENCE" if score >= t["high"] else "MEDIUM EVIDENCE" if score >= t["medium"] else "LOW EVIDENCE"
@@ -276,34 +352,111 @@ def classify_page(image, cfg):
     t0 = time.perf_counter()
     rgb = np.array(image.convert("RGB"))
     text, lines = run_ocr(rgb)
-    chars = len(re.sub(r"[^A-Za-z0-9]", "", text)); ink = ink_ratio(image); b = cfg["blank"]
+    classification_text = _classification_text(text)
+    chars = len(re.sub(r"[^A-Za-z0-9]", "", classification_text))
+    ink = ink_ratio(image)
+    b = cfg["blank"]
     if chars < b["min_chars"] and cfg["ocr"]["retry_on_failure"] and ink >= b["max_ink"]:
         text2, lines2 = run_ocr(normalise_illumination(rgb))          # shadows/tints can make OCR return nothing
-        if len(re.sub(r"[^A-Za-z0-9]", "", text2)) > chars:
-            text, lines = text2, lines2; chars = len(re.sub(r"[^A-Za-z0-9]", "", text))
+        clean_text2 = _classification_text(text2)
+        chars2 = len(re.sub(r"[^A-Za-z0-9]", "", clean_text2))
+        if chars2 > chars:
+            text, lines, classification_text, chars = text2, lines2, clean_text2, chars2
     ocr_time = time.perf_counter() - t0
-    base = dict(ocr_chars=chars, ink=round(ink, 4), ocr_text=text, ocr_lines=lines, ocr_time=round(ocr_time, 3))
-    if chars < b["min_chars"] and (not b["require_low_ink"] or ink < b["max_ink"]):
-        return dict(base, label="BLANK_PAGE", evidence_score=1.0, status="BLANK RULE", reason=f"OCR found {chars} characters and the page has almost no ink",
-                    image_top=[], matched={}, final_scores={}, image_time=0.0, total_time=round(time.perf_counter() - t0, 3))
     ocr_scores, matched = text_evidence(text, cfg)
     image_scores, image_time = None, 0.0
     m = cfg["image_model"]; skip_at = m["skip_when_ocr_evidence"]
     if m["enabled"] and not (skip_at > 0 and max(ocr_scores.values()) >= skip_at) and IMAGE.state == "ready":
         ti = time.perf_counter(); image_scores = IMAGE.predict(image); image_time = time.perf_counter() - ti
+    image_top = sorted((image_scores or {}).items(), key=lambda item: item[1], reverse=True)[:5]
+    has_keywords = any(
+        word != "document title"
+        for label_matches in matched.values()
+        for word in label_matches
+    )
+    blank_score = (image_scores or {}).get("BLANK_PAGE", 0.0)
+    base = dict(ocr_chars=chars, ink=round(ink, 4), ocr_text=text, ocr_lines=lines, ocr_time=round(ocr_time, 3))
+    if blank_score >= 0.90 and not has_keywords:
+        return dict(
+            base, label="BLANK_PAGE", evidence_score=round(blank_score, 4), status="BLANK RULE",
+            reason="image model identified a blank page and no document keywords matched",
+            image_top=image_top, matched={}, final_scores={}, image_time=round(image_time, 3),
+            image_used=True, total_time=round(time.perf_counter() - t0, 3),
+        )
+    best_document_image_score = max(
+        (score for label, score in (image_scores or {}).items() if label in LABELS),
+        default=0.0,
+    )
+    if (
+        chars < b["min_chars"]
+        and (not b["require_low_ink"] or ink < b["max_ink"])
+        and best_document_image_score < 0.85
+    ):
+        return dict(
+            base, label="BLANK_PAGE", evidence_score=1.0, status="BLANK RULE",
+            reason=f"OCR found {chars} characters and the page has almost no ink",
+            image_top=image_top, matched={}, final_scores={}, image_time=round(image_time, 3),
+            image_used=image_scores is not None, total_time=round(time.perf_counter() - t0, 3),
+        )
     final = combine(image_scores, ocr_scores, cfg)
     preferred_label = None
-    if image_scores:
-        image_label, image_score = max(
-            ((label, score) for label, score in image_scores.items() if label in LABELS),
-            key=lambda item: item[1],
-            default=(None, 0.0),
-        )
-        if image_label is not None and image_score >= 0.85 and max(ocr_scores.values(), default=0.0) < 0.70:
+    text_label = max(ocr_scores, key=ocr_scores.get)
+    title_label = document_title(text)
+    norm = strip_ignored(normalize_text(classification_text), cfg["ignore_phrases"])
+    compact = norm.replace(" ", "")
+    receipt_bonus = _receipt_bonus_applies(norm, compact, title_label)
+    text_override = (
+        title_label == text_label and ocr_scores[text_label] >= 0.90
+    ) or (
+        receipt_bonus and text_label == "receipt" and ocr_scores[text_label] >= 0.90
+    )
+    reference_terms = REFERENCE_KEYWORDS.get(text_label, {})
+    text_matches = {
+        word: weight for word, weight in matched[text_label].items()
+        if word != "document title" and word not in reference_terms
+    }
+    image_candidates = {
+        label: score for label, score in (image_scores or {}).items()
+        if label in LABELS or label == "BLANK_PAGE"
+    }
+    image_label, image_score = max(image_candidates.items(), key=lambda item: item[1], default=(None, 0.0))
+    competing_text = len(text_matches) >= 2 or ocr_scores[text_label] > 0.20
+    if text_override:
+        final = combine(None, ocr_scores, cfg)
+    elif image_label is not None and image_score >= 0.85 and not has_keywords and image_label in LABELS:
+        preferred_label = image_label
+    elif image_label is not None and image_score >= 0.85 and image_label != text_label:
+        if document_title(text) == "delivery_challan" and image_label == "eway_bill":
+            final = combine(None, ocr_scores, cfg)
+        elif competing_text:
+            if len(text_matches) >= 2:
+                status = "REVIEW REQUIRED"
+                reason = f"image predicts '{image_label}' but text evidence supports '{text_label}'"
+                return dict(
+                    base, label=text_label, evidence_score=round(ocr_scores[text_label], 4),
+                    status=status, reason=reason, image_top=image_top,
+                    matched={label: terms for label, terms in matched.items() if terms},
+                    ocr_scores={label: round(score, 3) for label, score in ocr_scores.items() if score},
+                    final_scores={label: round(score, 3) for label, score in list(final.items())[:5]},
+                    image_time=round(image_time, 3), image_used=True,
+                    total_time=round(time.perf_counter() - t0, 3),
+                )
+            final = combine(None, ocr_scores, cfg)
+        elif image_label == "BLANK_PAGE":
+            if image_score >= 0.90 and not has_keywords:
+                return dict(
+                    base, label="BLANK_PAGE", evidence_score=round(image_score, 4), status="BLANK RULE",
+                    reason="image model identified a blank page and no document keywords matched",
+                    image_top=image_top, matched={}, final_scores={}, image_time=round(image_time, 3),
+                    image_used=True, total_time=round(time.perf_counter() - t0, 3),
+                )
+        else:
             preferred_label = image_label
-    label, score, status, reason = decide(final, matched, cfg, preferred_label)
-    top = sorted((image_scores or {}).items(), key=lambda x: x[1], reverse=True)[:5]
-    return dict(base, label=label, evidence_score=round(score, 4), status=status, reason=reason, image_top=top,
+    label, score, status, reason = decide(
+        final, matched, cfg, preferred_label,
+        text_scores=ocr_scores, title_label=title_label, receipt_bonus=receipt_bonus,
+    )
+    return dict(base, label=label, evidence_score=round(score, 4), status=status, reason=reason, image_top=image_top,
                 matched={k: v for k, v in matched.items() if v}, ocr_scores={k: round(v, 3) for k, v in ocr_scores.items() if v},
                 final_scores={k: round(v, 3) for k, v in list(final.items())[:5]}, image_time=round(image_time, 3),
                 image_used=image_scores is not None, total_time=round(time.perf_counter() - t0, 3))

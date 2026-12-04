@@ -7,19 +7,18 @@ from page_stream_segmentation import (
     extract_page_numbering,
     fuzzy_equal,
     has_grand_total,
-    score_pair,
 )
-from .engine import document_title
+from .engine import document_title, normalize_text
 
 
 _IDENTIFIER_PATTERNS = {
     "credit_note": (r"\bcredit\s*(?:note|memo)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "debit_note": (r"\bdebit\s*(?:note|memo)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "receipt": (r"\b(?:receipt|payment receipt)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
-    "purchase_order": (r"\b(?:purchase order|p\.?\s*o\.?)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
+    "purchase_order": (r"\b(?:purchase\s*order|p\.?\s*o\.?|po)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "quotation": (r"\b(?:quotation|quote)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "vendor_agreement": (r"\b(?:agreement|contract)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
-    "aadhaar": (r"\b(?:aadhaar|aadhar)\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([0-9][0-9\s]{10,13}[0-9])",),
+    "aadhaar": (r"\b(?:aadhaar|aadhar)\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([0-9][0-9 ]{8,14}[0-9])",),
     "pan": (r"\b(?:permanent account number|pan(?: card)?(?: number| no\.?)?)\s*[:#\-]?\s*([A-Z]{5}[0-9]{4}[A-Z])",),
     "passport": (r"\bpassport\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([A-Z][A-Z0-9]{6,9})",),
     "driving_licence": (r"\b(?:driving )?licen[cs]e\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{4,})",),
@@ -33,28 +32,6 @@ _IDENTIFIER_PATTERNS = {
     "declaration": (r"\b(?:declaration|reference)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
 }
 
-_START_PATTERNS = {
-    "invoice": r"\b(?:tax\s+invoice|invoice(?:\s*(?:number|no\.?|#))?)\b",
-    "credit_note": r"\bcredit\s*(?:note|memo)\b",
-    "debit_note": r"\bdebit\s*(?:note|memo)\b",
-    "receipt": r"\b(?:payment\s+)?receipt\b",
-    "purchase_order": r"\b(?:purchase\s+order|po\s*#)\b",
-    "quotation": r"\b(?:quotation|quote)\b",
-    "vendor_agreement": r"\b(?:vendor|supplier|service)?\s*(?:agreement|contract)\b",
-    "aadhaar": r"\b(?:aadhaar|aadhar)\b",
-    "pan": r"\b(?:permanent account number|pan card)\b",
-    "passport": r"\bpassport\b",
-    "driving_licence": r"\bdriving licen[cs]e\b",
-    "bank_statement": r"\b(?:bank statement|statement of account|account statement)\b",
-    "cancelled_cheque": r"\b(?:cancelled|canceled)?\s*cheque\b",
-    "delivery_challan": r"\b(?:delivery challan|delivery note)\b",
-    "eway_bill": r"\b(?:e[\s-]?way bill|ewaybill|ewb)\b",
-    "lorry_receipt": r"\b(?:lorry receipt|consignment note)\b",
-    "address_proof": r"\b(?:address proof|proof of address|utility bill|electricity bill|water bill)\b",
-    "payment_proof": r"\b(?:payment confirmation|payment successful|transaction successful)\b",
-    "declaration": r"\b(?:declaration|affidavit|undertaking)\b",
-}
-
 _TABLE_TERMS = {
     "item", "items", "description", "particulars", "qty", "quantity", "unit",
     "rate", "price", "amount", "tax", "hsn", "debit", "credit", "balance",
@@ -62,11 +39,16 @@ _TABLE_TERMS = {
 }
 _TABLE_WORD_RE = re.compile(r"[a-z]+", re.IGNORECASE)
 _TERMINAL_RE = re.compile(
-    r"\b(?:grand\s+total|amount\s+due|net\s+payable|balance\s+due|closing\s+balance|"
+    r"\b(?:grand\s+total|total\s+due|amount\s+due|net\s+payable|balance\s+due|closing\s+balance|"
     r"received\s+by|authorized\s+signatory|authorised\s+signatory|end\s+of\s+statement)\b",
     re.IGNORECASE,
 )
-_PAGE_START_RE = re.compile(r"^\s*(?:page\s*)?1\s*(?:of|/)\s*\d+\b", re.IGNORECASE)
+_NAME_RE = re.compile(
+    r"^\s*(?:account\s+holder(?:\s+name)?|account\s+name|holder\s+name|"
+    r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|name)\s*[:\-]\s*(.{2,80})$",
+    re.IGNORECASE,
+)
+_BANK_NAME_RE = re.compile(r"^\s*(?:bank\s+name|name\s+of\s+bank|bank)\s*[:\-]\s*(.{2,80})$", re.IGNORECASE)
 
 
 def _text(page):
@@ -86,8 +68,80 @@ def _identifier(label, text):
     for pattern in _IDENTIFIER_PATTERNS.get(label, ()):
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
-            return re.sub(r"\s+", "", match.group(1)).upper()
+            identifier = re.sub(r"\s+", "", match.group(1)).upper()
+            if label == "aadhaar" and (not identifier.isdigit() or len(identifier) != 12):
+                continue
+            return identifier
     return None
+
+
+def _named_values(text):
+    values = {"name": None, "bank_name": None}
+    for line in text.splitlines():
+        name_match = _NAME_RE.match(line)
+        bank_match = _BANK_NAME_RE.match(line)
+        if name_match and values["name"] is None:
+            values["name"] = normalize_text(name_match.group(1))
+        if bank_match and values["bank_name"] is None:
+            values["bank_name"] = normalize_text(bank_match.group(1))
+        elif (
+            values["bank_name"] is None
+            and re.search(r"\bbank\b", line, re.IGNORECASE)
+            and not re.search(r"\b(?:statement|account|branch|ifsc)\b", line, re.IGNORECASE)
+        ):
+            values["bank_name"] = normalize_text(line)
+    return values
+
+
+def _identity_conflict(label, text_a, text_b):
+    identity_a, identity_b = _named_values(text_a), _named_values(text_b)
+    if identity_a["name"] and identity_b["name"] and identity_a["name"] != identity_b["name"]:
+        return True
+    return (
+        label == "bank_statement"
+        and identity_a["bank_name"] and identity_b["bank_name"]
+        and identity_a["bank_name"] != identity_b["bank_name"]
+    )
+
+
+def _aadhaar_back_side(text):
+    return bool(re.search(r"\b(?:address|vid|virtual id|address details)\b", text, re.IGNORECASE))
+
+
+def _has_continuation_marker(text_a, text_b):
+    opening_lines = "\n".join(text_b.splitlines()[:5])
+    closing_lines = "\n".join(text_a.splitlines()[-3:])
+    return bool(
+        re.search(CONTINUED_PATTERN, opening_lines, re.IGNORECASE)
+        or re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE)
+    )
+
+
+def _has_explicit_continuation(label, text_a, text_b):
+    id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
+    if id_a and id_b:
+        if not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
+            return False
+        return True
+
+    if label == "aadhaar" and _aadhaar_back_side(text_b):
+        same_id = bool(id_a and id_b and id_a == id_b)
+        name_a, name_b = _named_values(text_a)["name"], _named_values(text_b)["name"]
+        if same_id or (name_a and name_a == name_b):
+            return True
+
+    if _page_number_continues(text_a, text_b) or _has_continuation_marker(text_a, text_b):
+        return True
+
+    if label == "invoice" and not _has_any_document_heading(text_b):
+        terms_a = _table_header_terms(text_a)
+        terms_b = _table_header_terms("\n".join(text_b.splitlines()[:10]))
+        table_evidence = len(terms_a) >= 3 and (
+            len(terms_a & terms_b) >= 2 or (id_a and len(terms_b) >= 2)
+        )
+        previous_complete = has_grand_total(text_a) or bool(_TERMINAL_RE.search(text_a))
+        return table_evidence and not previous_complete
+    return False
 
 
 def _table_header_terms(text):
@@ -100,21 +154,8 @@ def _table_continues(text_a, text_b):
     return len(terms_a & terms_b) >= 2 and len(terms_a) >= 3
 
 
-def _has_start_cue(label, text):
-    pattern = _START_PATTERNS.get(label)
-    return bool(pattern and re.search(pattern, text, re.IGNORECASE))
-
-
-def _starts_with_document_heading(label, text):
-    opening_lines = "\n".join(text.splitlines()[:6])
-    return document_title(opening_lines) is not None or _has_start_cue(label, opening_lines)
-
-
 def _has_any_document_heading(text):
-    if document_title(text):
-        return True
-    opening_lines = "\n".join(text.splitlines()[:8])
-    return any(re.search(pattern, opening_lines, re.IGNORECASE) for pattern in _START_PATTERNS.values())
+    return document_title(text) is not None
 
 
 def _page_number_continues(text_a, text_b):
@@ -124,14 +165,6 @@ def _page_number_continues(text_a, text_b):
         number_a and number_b
         and number_a[1] == number_b[1]
         and number_b[0] == number_a[0] + 1
-    )
-
-
-def _page_number_only(text):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return bool(lines) and len(lines) <= 3 and all(
-        re.fullmatch(r"(?:page\s*)?\d+(?:\s*(?:of|/)\s*\d+)?", line, re.IGNORECASE)
-        for line in lines
     )
 
 
@@ -150,24 +183,16 @@ def inherit_continuation_types(results):
         if max((current.get("ocr_scores") or {}).values(), default=0.0) >= 0.70:
             continue
 
-        id_a, id_b = _identifier(previous["label"], text_a), _identifier(current["label"], text_b)
-        if previous["label"] == current["label"] and id_a and id_b and id_a != id_b:
+        label = previous["label"]
+        if _identity_conflict(label, text_a, text_b):
             continue
-        opening_lines = "\n".join(text_b.splitlines()[:5])
-        closing_lines = "\n".join(text_a.splitlines()[-3:])
-        has_continuation_marker = bool(
-            re.search(CONTINUED_PATTERN, opening_lines, re.IGNORECASE)
-            or re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE)
-        )
-        if not (
-            _page_number_only(text_b)
-            or _page_number_continues(text_a, text_b)
-            or has_continuation_marker
-            or _table_continues(text_a, text_b)
-        ):
+        id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
+        if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
+            continue
+        if not _has_explicit_continuation(label, text_a, text_b):
             continue
 
-        current["label"] = previous["label"]
+        current["label"] = label
         current["continuation_inherited"] = True
     return results
 
@@ -183,48 +208,12 @@ def _continues(previous, current):
     if not text_a.strip() or not text_b.strip():
         return False
 
+    if _identity_conflict(label, text_a, text_b):
+        return False
     id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
-    same_id = bool(id_a and id_b and (
-        fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b
-    ))
-    if id_a and id_b and not same_id:
+    if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
         return False
-    if same_id:
-        return True
-
-    if _PAGE_START_RE.search(text_b) or (
-        (number_a := extract_page_numbering(text_a)) is not None
-        and (number_b := extract_page_numbering(text_b)) is not None
-        and number_b[0] <= number_a[0]
-    ):
-        return False
-    if _page_number_continues(text_a, text_b):
-        return True
-
-    if label == "invoice":
-        legacy = score_pair({"text": text_a}, {"text": text_b})
-        if legacy.get("decision") == "continuation" and legacy.get("decided_by") == "override":
-            return True
-
-    if _starts_with_document_heading(label, text_b):
-        return False
-
-    # A new document's title after a completed previous page outweighs loose
-    # OCR similarities such as a repeated customer name or table headings.
-    previous_complete = has_grand_total(text_a) or bool(_TERMINAL_RE.search(text_a))
-    if previous_complete and _has_start_cue(label, text_b):
-        return False
-
-    opening_lines = "\n".join(text_b.splitlines()[:5])
-    continued = bool(re.search(CONTINUED_PATTERN, opening_lines, re.IGNORECASE))
-    if not continued:
-        closing_lines = "\n".join(text_a.splitlines()[-3:])
-        continued = bool(re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE))
-    if continued:
-        return True
-    if _table_continues(text_a, text_b):
-        return True
-    return not previous_complete and not _has_any_document_heading(text_b)
+    return _has_explicit_continuation(label, text_a, text_b)
 
 
 def segment_pages(results):

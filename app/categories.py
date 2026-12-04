@@ -11,6 +11,40 @@ CATEGORY_GROUPS = {
 LABELS = [l for group in CATEGORY_GROUPS.values() for l in group]
 SYSTEM_LABELS = ["BLANK_PAGE", "UNKNOWN", "ERROR"]
 
+DOCUMENT_TITLES = {
+    "invoice": ("tax invoice", "invoice"),
+    "credit_note": ("credit note", "credit memo"),
+    "debit_note": ("debit note", "debit memo"),
+    "receipt": ("payment receipt", "money receipt", "cash receipt", "receipt"),
+    "purchase_order": ("purchase order",),
+    "quotation": ("quotation",),
+    "vendor_agreement": ("vendor agreement", "supplier agreement", "agreement", "contract"),
+    "aadhaar": ("aadhaar", "aadhar"),
+    "pan": ("permanent account number", "pan card", "pan"),
+    "passport": ("passport",),
+    "driving_licence": ("driving licence", "driving license"),
+    "bank_statement": ("bank statement", "statement of account", "account statement", "mini statement"),
+    "cancelled_cheque": ("cancelled cheque", "canceled cheque", "cheque"),
+    "delivery_challan": ("delivery challan", "delivery note"),
+    "eway_bill": ("e way bill", "eway bill", "ewaybill"),
+    "lorry_receipt": ("lorry receipt", "consignment note"),
+    "address_proof": ("address proof", "proof of address"),
+    "payment_proof": ("payment proof", "payment confirmation"),
+    "declaration": ("declaration", "affidavit"),
+}
+
+# These field labels are useful only after the page title identifies their document type.
+REFERENCE_KEYWORDS = {
+    "invoice": {"invoice number": 5, "invoice no": 5},
+    "purchase_order": {
+        "po number": 5, "p o number": 5, "po no": 5, "p o no": 5,
+    },
+    "delivery_challan": {"challan number": 5, "challan no": 5},
+    "eway_bill": {
+        "e way bill no": 5, "eway bill no": 5, "ewb no": 5,
+    },
+}
+
 DISPLAY = {
     "invoice": "Invoice", "credit_note": "Credit Note", "debit_note": "Debit Note", "receipt": "Receipt",
     "purchase_order": "Purchase Order", "quotation": "Quotation", "vendor_agreement": "Vendor Agreement",
@@ -24,7 +58,7 @@ DISPLAY = {
 # label -> {"scale": points needed for evidence 1.0, "keywords": {phrase: weight}}
 DEFAULT_KEYWORDS = {
     "invoice": {"scale": 10, "keywords": {
-        "tax invoice": 5, "invoice number": 5, "invoice no": 5, "invoice date": 4, "gstin": 3, "bill to": 2,
+        "tax invoice": 5, "invoice date": 4, "gstin": 3, "bill to": 2,
         "subtotal": 2, "sales tax": 2, "total amount": 2, "amount payable": 3, "taxable value": 3,
         "unit price": 1, "quantity": 1, "total": 1, "invoice": 1, "balance due": 2, "total due": 2}},
     "credit_note": {"scale": 10, "keywords": {
@@ -35,8 +69,8 @@ DEFAULT_KEYWORDS = {
         "original invoice": 2, "reason for debit": 3, "debit amount": 2}},
     "receipt": {"scale": 10, "keywords": {
         "payment receipt": 5, "receipt no": 5, "receipt number": 5, "money receipt": 5, "cash receipt": 4,
-        "received with thanks": 5, "received from": 3, "amount received": 4, "receipt": 2, "thank you visit again": 3,
-        "paid by": 2, "total": 1, "cashier": 2}},
+        "received with thanks": 5, "received from": 3, "amount received": 4, "receipt": 2,
+        "thank you visit again": 4, "visit again": 4, "paid by": 4, "total": 1, "cashier": 2}},
 
     "purchase_order": {"scale": 10, "keywords": {
         "purchase order": 5, "purchase order number": 5, "purchase order no": 5,
@@ -76,12 +110,12 @@ DEFAULT_KEYWORDS = {
         "please sign above": 3, "not valid after": 2, "counterfoil": 2}},
 
     "delivery_challan": {"scale": 10, "keywords": {
-        "delivery challan": 5, "challan number": 5, "challan no": 5, "delivery note": 5, "challan": 3,
+        "delivery challan": 5, "delivery note": 5,
         "goods dispatched": 4, "goods dispatched via": 4, "quantity dispatched": 4, "received the above goods": 4,
         "received by": 3, "delivery date": 2, "dispatch date": 2, "vehicle number": 2, "vehicle no": 2,
         "transporter": 2, "no of packages": 2, "receivers signature": 2}},
     "eway_bill": {"scale": 12, "keywords": {
-        "e way bill": 6, "eway bill": 6, "e way bill no": 5, "eway bill no": 5, "ewb no": 5, "ewaybill": 5,
+        "e way bill": 6, "eway bill": 6, "ewaybill": 5,
         "transporter id": 3, "valid upto": 3, "from gstin": 3, "to gstin": 3, "approximate distance": 3,
         "supply type": 2, "transaction type": 2, "hsn code": 2}},
     "lorry_receipt": {"scale": 10, "keywords": {

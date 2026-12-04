@@ -144,7 +144,7 @@ class JobManager:
             job["done_pages"] = i + 1
             log.info("job %s page %d/%d -> %s (%.2f, %s) %.1fs", job["id"], i + 1, len(doc), r["label"], r["evidence_score"], r["status"], r.get("total_time", 0))
         doc.close()
-        inherit_continuation_types(results)
+        results = inherit_continuation_types(results)
         job["pages"] = [
             {k: v for k, v in r.items() if k not in ("ocr_lines", "continuation_inherited")} | {"page": i + 1}
             for i, r in enumerate(results)

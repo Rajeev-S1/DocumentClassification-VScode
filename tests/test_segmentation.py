@@ -33,6 +33,73 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0], [1], [2]])
 
+    def test_pages_9_and_10_with_different_invoice_numbers_split(self):
+        results = [
+            page("invoice", "Invoice\nInvoice No: INV-9001\nGrand Total 100"),
+            page("invoice", "Invoice\nInvoice No: INV-1001\nGrand Total 200"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_pages_11_and_12_with_different_invoice_numbers_split(self):
+        results = [
+            page("invoice", "Acme Invoice\nInvoice No: INV-1101"),
+            page("invoice", "Acme Invoice\nInvoice No: INV-1201"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_fused_invoice_title_on_page_12_starts_a_new_invoice(self):
+        results = [
+            page("invoice", "Invoice\nInvoice #\nINV-23095\nDescription Qty Amount"),
+            page("invoice", "Lotus Logistics Privte LimitedINVOICE\nNo. BL202293124\nParticulars Qty Rate Amount"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_invoice_0_4_regression_keeps_two_confirmed_pages_together(self):
+        results = [
+            page("invoice", "Invoice No: INV-004\nPage 1 of 2"),
+            page("invoice", "Invoice No: INV-004\nPage 2 of 2"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_aadhaar_front_and_back_merge_but_following_front_starts_separately(self):
+        results = [
+            page("aadhaar", "Aadhaar Number: 1234 5678 9012\nName: Jane Doe"),
+            page("aadhaar", "Name: Jane Doe\nAddress: 10 Main Road\nVID: 1234 5678 9012"),
+            page("aadhaar", "Aadhaar Number: 1234 5678 9012\nName: Jane Doe"),
+            page("aadhaar", "Aadhaar Number: 4321 8765 1098\nName: John Doe"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1], [2], [3]])
+
+    def test_bank_statement_accounts_26_to_28_split_by_number_and_identity(self):
+        results = [
+            page("bank_statement", "Bank Statement\nBank Name: North Bank\nAccount Holder: Jane Doe\nAccount No: 26001"),
+            page("bank_statement", "Statement of Account\nBank Name: North Bank\nAccount Holder: Jane Doe\nAccount No: 27001"),
+            page("bank_statement", "Account Statement\nBank Name: South Bank\nAccount Holder: Alex Roe\nAccount No: 28001"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1], [2]])
+
+    def test_same_account_number_still_splits_when_holder_or_bank_differs(self):
+        results = [
+            page("bank_statement", "Bank Statement\nBank Name: North Bank\nAccount Holder: Jane Doe\nAccount No: 123456"),
+            page("bank_statement", "Statement of Account\nBank Name: South Bank\nAccount Holder: Alex Roe\nAccount No: 123456"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_pages_without_identifier_or_continuation_proof_split(self):
+        results = [
+            page("bank_statement", "Bank Statement\nTransaction Date Amount"),
+            page("bank_statement", "Statement of Account\nTransaction Date Amount"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
     def test_invoice_pages_with_same_number_and_sequential_pagination_continue(self):
         results = [
             page("invoice", "Invoice Number: INV-10001\nDescription Qty Rate Amount\nPage 1 of 2"),
