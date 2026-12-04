@@ -133,11 +133,14 @@ class JobManager:
         log.info("job %s started: %s (%d pages, image model: %s)", job["id"], job["filename"], len(doc), engine.IMAGE.state)
         for i, page in enumerate(doc):
             try:
-                r = engine.classify_page(engine.render_page(page, cfg["ocr"]["render_zoom"]), cfg)
+                image = engine.render_page(page, cfg["ocr"]["render_zoom"])
+                extraction = engine.extract_page_text(page, cfg, image)
+                r = engine.classify_page(image, cfg, extraction=extraction)
             except Exception as e:                    # one bad page must not stop the whole file
                 log.exception("job %s page %d failed", job["id"], i + 1)
                 r = dict(label="ERROR", evidence_score=0.0, status="ERROR", reason=f"{type(e).__name__}: {e}", ocr_text="", ocr_lines=[],
-                         image_top=[], matched={}, final_scores={}, total_time=0.0)
+                         image_top=[], matched={}, final_scores={}, total_time=0.0,
+                         page_type="ERROR", extraction_method="ERROR")
             results.append(r)
             job["pages"].append({k: v for k, v in r.items() if k not in ("ocr_lines",)} | {"page": i + 1})
             job["counts"][r["label"]] = job["counts"].get(r["label"], 0) + 1

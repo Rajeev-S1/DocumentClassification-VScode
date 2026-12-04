@@ -91,7 +91,11 @@ def build_documents(results, files, include_text=True, groups=None):
         detail = []
         for i in idx:
             r = results[i]
-            d = {"page": i + 1, "evidence_score": round(r["evidence_score"], 4), "status": r["status"], "reason": r.get("reason", ""),
+            d = {"page": i + 1, "page_type": r.get("page_type", "unknown"),
+                 "extraction_method": r.get("extraction_method", "unknown"),
+                 "embedded_text_chars": r.get("embedded_text_chars", 0),
+                 "image_coverage": r.get("image_coverage", 0.0),
+                 "evidence_score": round(r["evidence_score"], 4), "status": r["status"], "reason": r.get("reason", ""),
                  "matched_keywords": r.get("matched", {}), "image_top_labels": [[k, round(v, 4)] for k, v in (r.get("image_top") or [])]}
             if include_text:
                 d["ocr_text"] = r.get("ocr_text", "")

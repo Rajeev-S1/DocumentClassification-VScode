@@ -235,6 +235,116 @@ def run_ocr(rgb):
     return "\n".join(line["text"] for line in text_lines), text_lines
 
 
+PAGE_DETECTION_THRESHOLDS = {
+    "min_text_chars": 40,
+    "min_text_words": 5,
+    "scanned_image_coverage": 0.70,
+}
+
+
+def _image_coverage(page, image_blocks):
+    rects = []
+    for block in image_blocks:
+        x0, y0, x1, y1 = block.get("bbox", (0, 0, 0, 0))
+        x0, y0 = max(x0, page.rect.x0), max(y0, page.rect.y0)
+        x1, y1 = min(x1, page.rect.x1), min(y1, page.rect.y1)
+        if x1 > x0 and y1 > y0:
+            rects.append((x0, y0, x1, y1))
+    if not rects:
+        return 0.0
+
+    x_edges = sorted({edge for rect in rects for edge in (rect[0], rect[2])})
+    covered_area = 0.0
+    for left, right in zip(x_edges, x_edges[1:]):
+        if right <= left:
+            continue
+        x_mid = (left + right) / 2
+        intervals = sorted(
+            (rect[1], rect[3]) for rect in rects if rect[0] <= x_mid < rect[2]
+        )
+        covered_height = 0.0
+        if intervals:
+            start, end = intervals[0]
+            for next_start, next_end in intervals[1:]:
+                if next_start > end:
+                    covered_height += end - start
+                    start, end = next_start, next_end
+                else:
+                    end = max(end, next_end)
+            covered_height += end - start
+        covered_area += (right - left) * covered_height
+
+    page_area = page.rect.width * page.rect.height
+    return min(covered_area / page_area, 1.0) if page_area else 0.0
+
+
+def detect_page_type(
+    page,
+    min_text_chars=PAGE_DETECTION_THRESHOLDS["min_text_chars"],
+    min_text_words=PAGE_DETECTION_THRESHOLDS["min_text_words"],
+    scanned_image_coverage=PAGE_DETECTION_THRESHOLDS["scanned_image_coverage"],
+):
+    """Classify a PDF page from its text layer and raster-image coverage."""
+    blocks = page.get_text("dict", sort=True).get("blocks", [])
+    text = "\n".join(
+        span.get("text", "")
+        for block in blocks if block.get("type") == 0
+        for line in block.get("lines", [])
+        for span in line.get("spans", [])
+    )
+    text_chars = len(re.findall(r"[a-z0-9]", text.lower()))
+    text_words = len(re.findall(r"[a-z0-9]+", text.lower()))
+    image_blocks = [block for block in blocks if block.get("type") == 1]
+    image_coverage = _image_coverage(page, image_blocks)
+
+    if image_coverage >= scanned_image_coverage:
+        page_type = "scanned"
+    elif text_chars >= min_text_chars and text_words >= min_text_words:
+        page_type = "digital"
+    else:
+        page_type = "ambiguous"
+    return {
+        "page_type": page_type,
+        "embedded_text_chars": text_chars,
+        "embedded_text_words": text_words,
+        "image_coverage": round(image_coverage, 4),
+    }
+
+
+def _text_lines(text):
+    return [{"text": line.strip(), "confidence": None} for line in text.splitlines() if line.strip()]
+
+
+def extract_page_text(page, cfg, image=None):
+    """Extract one page directly when digital; otherwise use PP-OCRv6 as the fallback."""
+    detection = detect_page_type(page)
+    direct_text = page.get_text("text", sort=True).strip()
+    direct_chars = len(re.findall(r"[a-z0-9]", direct_text.lower()))
+    if detection["page_type"] == "digital":
+        return dict(
+            detection, text=direct_text, lines=_text_lines(direct_text),
+            extraction_method="pymupdf", ocr_attempted=False, ocr_time=0.0,
+        )
+
+    if image is None:
+        image = render_page(page, cfg["ocr"]["render_zoom"])
+    started = time.perf_counter()
+    ocr_text, ocr_lines = run_ocr(np.asarray(image.convert("RGB")))
+    ocr_time = time.perf_counter() - started
+    ocr_chars = len(re.findall(r"[a-z0-9]", ocr_text.lower()))
+    min_chars = cfg["blank"]["min_chars"]
+    if direct_text and (ocr_chars < min_chars or direct_chars > ocr_chars):
+        return dict(
+            detection, text=direct_text, lines=_text_lines(direct_text),
+            extraction_method="ppocrv6+text-layer-fallback",
+            ocr_attempted=True, ocr_time=round(ocr_time, 3),
+        )
+    return dict(
+        detection, text=ocr_text, lines=ocr_lines,
+        extraction_method="ppocrv6", ocr_attempted=True, ocr_time=round(ocr_time, 3),
+    )
+
+
 # ------------------------------------------------------------------ Nutrient v1 image model (optional, local, Apache-2.0)
 class ImageModel:
     def __init__(self):
@@ -347,22 +457,40 @@ def decide(
     return best, score, status, ""
 
 
-def classify_page(image, cfg):
+def classify_page(image, cfg, extraction=None):
     """OCR -> blank rule -> keyword evidence -> optional image model -> fusion -> decision."""
     t0 = time.perf_counter()
     rgb = np.array(image.convert("RGB"))
-    text, lines = run_ocr(rgb)
+    if extraction is None:
+        text, lines = run_ocr(rgb)
+        extraction = {
+            "page_type": "ambiguous",
+            "extraction_method": "ppocrv6",
+            "embedded_text_chars": 0,
+            "embedded_text_words": 0,
+            "image_coverage": 0.0,
+            "ocr_time": time.perf_counter() - t0,
+        }
+    else:
+        text, lines = extraction["text"], extraction["lines"]
     classification_text = _classification_text(text)
     chars = len(re.sub(r"[^A-Za-z0-9]", "", classification_text))
     ink = ink_ratio(image)
     b = cfg["blank"]
     if chars < b["min_chars"] and cfg["ocr"]["retry_on_failure"] and ink >= b["max_ink"]:
+        retry_started = time.perf_counter()
         text2, lines2 = run_ocr(normalise_illumination(rgb))          # shadows/tints can make OCR return nothing
         clean_text2 = _classification_text(text2)
         chars2 = len(re.sub(r"[^A-Za-z0-9]", "", clean_text2))
         if chars2 > chars:
             text, lines, classification_text, chars = text2, lines2, clean_text2, chars2
-    ocr_time = time.perf_counter() - t0
+        retry_ocr_time = time.perf_counter() - retry_started
+    else:
+        retry_ocr_time = 0.0
+    ocr_time = extraction.get("ocr_time", 0.0)
+    if extraction.get("ocr_attempted") is False:
+        ocr_time = 0.0
+    ocr_time += retry_ocr_time
     ocr_scores, matched = text_evidence(text, cfg)
     image_scores, image_time = None, 0.0
     m = cfg["image_model"]; skip_at = m["skip_when_ocr_evidence"]
@@ -375,7 +503,14 @@ def classify_page(image, cfg):
         for word in label_matches
     )
     blank_score = (image_scores or {}).get("BLANK_PAGE", 0.0)
-    base = dict(ocr_chars=chars, ink=round(ink, 4), ocr_text=text, ocr_lines=lines, ocr_time=round(ocr_time, 3))
+    base = dict(
+        ocr_chars=chars, ink=round(ink, 4), ocr_text=text, ocr_lines=lines,
+        ocr_time=round(ocr_time, 3), page_type=extraction["page_type"],
+        extraction_method=extraction["extraction_method"],
+        embedded_text_chars=extraction["embedded_text_chars"],
+        embedded_text_words=extraction["embedded_text_words"],
+        image_coverage=extraction["image_coverage"],
+    )
     if blank_score >= 0.90 and not has_keywords:
         return dict(
             base, label="BLANK_PAGE", evidence_score=round(blank_score, 4), status="BLANK RULE",
