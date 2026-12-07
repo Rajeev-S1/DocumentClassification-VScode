@@ -35,7 +35,8 @@ def strip_ignored(norm_text, patterns):
 
 def document_title(raw_text):
     """Find the earliest supported document title in the first eight OCR lines."""
-    for line in str(raw_text).splitlines()[:8]:
+    lines = str(raw_text).splitlines()[:8]
+    for line in lines:
         normalized = normalize_text(line)
         compact_normalized = normalized.replace(" ", "")
         candidates = []
@@ -64,6 +65,47 @@ def document_title(raw_text):
             candidates.append((po_title.start(), -4, "purchase_order"))
         if candidates:
             return min(candidates)[2]
+
+    # Some extractors place a multi-word heading on separate lines, sometimes
+    # with address or registration text between its words.
+    candidates = []
+    for label, phrases in DOCUMENT_TITLES.items():
+        for phrase in phrases:
+            phrase = normalize_text(phrase)
+            if len(phrase.split()) < 2:
+                continue
+            words = phrase.split()
+            line_indexes = []
+            previous_index = -1
+            for word in words:
+                word_pattern = r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])"
+                next_index = next(
+                    (
+                        index for index in range(previous_index + 1, len(lines))
+                        if re.search(word_pattern, normalize_text(lines[index]))
+                    ),
+                    None,
+                )
+                if next_index is None or (
+                    previous_index >= 0 and next_index - previous_index > 3
+                ):
+                    line_indexes = []
+                    break
+                line_indexes.append(next_index)
+                previous_index = next_index
+            if not line_indexes:
+                continue
+            if any(
+                re.search(
+                    r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, words)) + r"(?![a-z0-9])",
+                    normalize_text(line),
+                )
+                for line in lines
+            ):
+                continue
+            candidates.append((line_indexes[0], -len(phrase), label))
+    if candidates:
+        return min(candidates)[2]
     return None
 
 

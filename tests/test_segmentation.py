@@ -8,7 +8,11 @@ import pymupdf
 
 from app.config import DEFAULT_CONFIG
 from app import pdf_output
-from app.segmentation import segment_pages
+from app.segmentation import (
+    inherit_continuation_types,
+    mark_mixed_document_pages,
+    segment_pages,
+)
 
 
 def page(label, text, status="HIGH EVIDENCE"):
@@ -24,6 +28,117 @@ def page(label, text, status="HIGH EVIDENCE"):
 
 
 class SegmentPagesTests(unittest.TestCase):
+    def test_multiple_invoice_numbers_on_one_page_becomes_unknown(self):
+        results = [page(
+            "invoice",
+            "INVOICE # BPXINV-00550\nINVOICE # BPXINV-00551\nDescription Quantity Amount",
+        )]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual(results[0]["label"], "UNKNOWN")
+        self.assertEqual(results[0]["status"], "LOW EVIDENCE")
+        self.assertTrue(results[0]["mixed_document_conflict"])
+        self.assertEqual(segment_pages(results), [[0]])
+
+    def test_multiple_aadhaar_identities_on_one_page_becomes_unknown(self):
+        results = [page(
+            "aadhaar",
+            "Aadhaar Number: 1234 5678 9012\nName: Alice Person\n"
+            "Aadhaar Number: 9876 5432 1098\nName: Bob Person",
+        )]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual(results[0]["label"], "UNKNOWN")
+
+    def test_multiple_person_names_detect_aadhaar_conflict_without_ids(self):
+        results = [page("aadhaar", "Name: Alice Person\nName: Bob Person")]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual(results[0]["label"], "UNKNOWN")
+
+    def test_multiple_purchase_order_numbers_on_one_page_becomes_unknown(self):
+        results = [page(
+            "purchase_order",
+            "Purchase Order Number: PO-10001\nPO No: PO-10002\nSupplier: Example",
+        )]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual(results[0]["label"], "UNKNOWN")
+
+    def test_multiple_type_specific_ids_are_detected_for_supported_types(self):
+        examples = [
+            ("credit_note", "Credit Note No: CN-1001\nCredit Note No: CN-1002"),
+            ("debit_note", "Debit Note No: DN-1001\nDebit Note No: DN-1002"),
+            ("receipt", "Receipt No: RC-1001\nReceipt No: RC-1002"),
+            ("quotation", "Quotation No: QT-1001\nQuotation No: QT-1002"),
+            ("vendor_agreement", "Agreement No: AG-1001\nAgreement No: AG-1002"),
+            ("pan", "Permanent Account Number: ABCDE1234F\nPAN No: FGHIJ5678K"),
+            ("passport", "Passport No: A12345678\nPassport No: B98765432"),
+            ("driving_licence", "Driving Licence No: DL12345\nDriving Licence No: DL98765"),
+            ("bank_statement", "Account No: 12345678\nAccount No: 98765432"),
+            ("cancelled_cheque", "Cheque No: CHQ1001\nCheque No: CHQ1002"),
+            ("delivery_challan", "Challan No: DC-1001\nChallan No: DC-1002"),
+            ("eway_bill", "E-Way Bill No: EWB1001\nE-Way Bill No: EWB1002"),
+            ("lorry_receipt", "LR No: LR-1001\nLR No: LR-1002"),
+            ("address_proof", "Consumer Number: C1001\nConsumer Number: C1002"),
+            ("payment_proof", "Transaction ID: TX1001\nTransaction ID: TX1002"),
+            ("declaration", "Reference No: RF-1001\nReference No: RF-1002"),
+            ("others", "Document Number: DOC1001\nDocument Number: DOC1002"),
+        ]
+        for label, text in examples:
+            with self.subTest(label=label):
+                results = [page(label, text)]
+
+                mark_mixed_document_pages(results)
+
+                self.assertEqual(results[0]["label"], "UNKNOWN")
+
+    def test_same_invoice_across_pages_stays_one_document(self):
+        results = [
+            page("invoice", "Invoice Number: INV-10001\nPage 1 of 2\nDescription Qty Amount"),
+            page("invoice", "Invoice Number: INV-10001\nPage 2 of 2\nDescription Qty Amount"),
+        ]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual([result["label"] for result in results], ["invoice", "invoice"])
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_repeated_same_identity_and_other_type_reference_is_not_a_conflict(self):
+        results = [page(
+            "invoice",
+            "Invoice Number: INV-10001\nInvoice Number: INV-10001\nPO Number: PO-30001",
+        )]
+
+        mark_mixed_document_pages(results)
+
+        self.assertEqual(results[0]["label"], "invoice")
+
+    def test_mixed_identity_threshold_is_configurable(self):
+        results = [page(
+            "purchase_order",
+            "PO Number: PO-10001\nPO Number: PO-10002",
+        )]
+
+        mark_mixed_document_pages(results, {"minimum_distinct_identifiers": 3})
+
+        self.assertEqual(results[0]["label"], "purchase_order")
+
+    def test_conflicting_page_cannot_be_reclassified_by_continuation_inheritance(self):
+        results = [
+            page("invoice", "Invoice Number: INV-10001\nPage 1 of 2"),
+            page("invoice", "Invoice Number: INV-20001\nInvoice Number: INV-20002\nPage 2 of 2"),
+        ]
+        mark_mixed_document_pages(results)
+
+        inherit_continuation_types(results)
+
+        self.assertEqual(results[1]["label"], "UNKNOWN")
+
     def test_separate_invoices_with_same_customer_are_not_merged(self):
         results = [
             page("invoice", "Tax Invoice\nInvoice Number: INV-10001\nBill To: Acme\nGrand Total 100"),
@@ -100,6 +215,97 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0], [1]])
 
+    def test_gemini_invoice_body_continuation_marker_merges_final_page(self):
+        results = [
+            page(
+                "invoice",
+                "Apex Industrial Supplies Pvt. Ltd. TAX INVOICE\n"
+                "Invoice No: INV-2026-8410\nBilled To: Kaveri Precision Engineering Ltd.\n"
+                "Item Code Material Description Qty Unit Price Amount\n"
+                "LUB-902 Synthetic Gear Oil 8 3650.00 29200.00\n"
+                "Continued on next page...\nMTR-112 Three-Phase Induction Motor 4 14500.00 58000.00\n"
+                "Apex Industrial Supplies Pvt. Ltd. Page 1 of 1",
+            ),
+            page(
+                "invoice",
+                "TBK-035 DIN-Rail Feed-Through Terminal Block 100 95.00 9500.00\n"
+                "Subtotal 467280.00\nGrand Total (INR) 551390.40\n"
+                "Authorized Signatory Apex Industrial Supplies Pvt. Ltd.\nPage 1 of 1",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_gemini_bank_statement_matches_period_bank_and_transaction_sequence(self):
+        results = [
+            page(
+                "bank_statement",
+                "National Commercial Bank of India STATEMENT OF ACCOUNT\n"
+                "Account Holder: Kaveri Precision Engineering Ltd.\n"
+                "Account No: 01042000884192\n"
+                "Period: 01 November 2026 to 30 November 2026\n"
+                "Txn Date Narration Debit Credit Balance\n"
+                "26 Nov 2026 RTGS Dr Apex Industrial 524061.60 1291538.40\n"
+                "28 Nov 2026 CHQ 409115 Logistics and Freight 54200.00 1512338.40\n"
+                "National Commercial Bank of India\nPage 1 of 1",
+            ),
+            page(
+                "bank_statement",
+                "29 Nov 2026 NEFT Dr Monthly Payroll 612000.00 900338.40\n"
+                "30 Nov 2026 Bank Service Charges 338.40 900000.00\n"
+                "Opening Balance (01 Nov 2026) 1450000.00\n"
+                "Closing Balance (30 Nov 2026) 900000.00\n"
+                "End of Statement\nNational Commercial Bank of India\nPage 1 of 1",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_gemini_purchase_order_marker_merges_across_pages(self):
+        results = [
+            page(
+                "purchase_order",
+                "Malabar Marine & Logistics Corp. PURCHASE\n"
+                "Willingdon Island Harbour Road, Kochi 682003\n"
+                "32AABCM6612P1Z9 ORDER\nPO Number: PO-MML-2026-4418\n"
+                "Line Item Specification Qty Line Total\n"
+                "12 Galvanized Stud-Link Anchor Chain\n"
+                "Schedule of ordered items continued on Page 2...",
+            ),
+            page(
+                "purchase_order",
+                "PURCHASE ORDER TERMS & TOTAL VALUE\n"
+                "1. Inspection & Certification\n2. Delivery Location\n"
+                "Net Order Value 1496700.00\nTotal PO Value (INR) 1766106.00",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_gemini_vendor_agreement_sequential_clauses_and_footer_merge(self):
+        results = [
+            page(
+                "vendor_agreement",
+                "MASTER VENDOR SERVICES AGREEMENT\n"
+                "Agreement Reference: MSA-2026-071\n"
+                "1. SCOPE OF SERVICES\n2. TERM AND RENEWAL\n"
+                "3. FEES AND INVOICING\n4. CONFIDENTIALITY AND DATA PROTECTION\n"
+                "5. INTELLECTUAL PROPERTY RIGHTS\n"
+                "6. TERMINATION FOR CAUSE OR CONVENIENCE\n"
+                "Master Vendor Services Agreement\nPage 1 of 1",
+            ),
+            page(
+                "vendor_agreement",
+                "7. LIMITATION OF LIABILITY\n"
+                "8. GOVERNING LAW AND DISPUTE RESOLUTION\n"
+                "IN WITNESS WHEREOF, the parties hereto have caused this Agreement to be executed.\n"
+                "Name: Dr. Meenakshi Sundaram\nName: Karthik Viswanathan\n"
+                "Master Vendor Services Agreement\nPage 1 of 1",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
     def test_invoice_pages_with_same_number_and_sequential_pagination_continue(self):
         results = [
             page("invoice", "Invoice Number: INV-10001\nDescription Qty Rate Amount\nPage 1 of 2"),
@@ -129,6 +335,7 @@ class SegmentPagesTests(unittest.TestCase):
             page("invoice", "Bill To: Acme Tools\nPage 3 of 3\n"
                  "Description Quantity Unit Price Amount\nPart 4 2 8"),
         ]
+        mark_mixed_document_pages(results)
         groups = segment_pages(results)
         cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg["overwrite_existing"] = True

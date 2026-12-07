@@ -1,8 +1,9 @@
 """Conservative page-boundary detection using classifier OCR results."""
+import datetime
 import re
 
 from page_stream_segmentation import (
-    CONTINUED_PATTERN,
+    INVOICE_NO_PATTERNS,
     extract_invoice_number,
     extract_page_numbering,
     fuzzy_equal,
@@ -11,13 +12,25 @@ from page_stream_segmentation import (
 from .engine import document_title, normalize_text
 
 
+_CONTINUATION_ON_PAGE_RE = re.compile(
+    r"\bcontinued\s+(?:on|from)\s+(?:(?:the\s+)?next\s+)?page(?:\s+\d+)?\b",
+    re.IGNORECASE,
+)
+_STANDALONE_CONTINUED_RE = re.compile(
+    r"(?im)^\s*(?:continued|contd\.?|cont'd)\s*[.:…]*$"
+)
+_DATE_TEXT_PATTERN = r"\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}"
+_TRANSACTION_DATE_RE = re.compile(r"^\s*(" + _DATE_TEXT_PATTERN + r")\b")
+_CLAUSE_NUMBER_RE = re.compile(r"^\s*(\d{1,3})\.\s+[A-Z]", re.MULTILINE)
+
+
 _IDENTIFIER_PATTERNS = {
     "credit_note": (r"\bcredit\s*(?:note|memo)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "debit_note": (r"\bdebit\s*(?:note|memo)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "receipt": (r"\b(?:receipt|payment receipt)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "purchase_order": (r"\b(?:purchase\s*order|p\.?\s*o\.?|po)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "quotation": (r"\b(?:quotation|quote)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
-    "vendor_agreement": (r"\b(?:agreement|contract)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
+    "vendor_agreement": (r"\b(?:agreement|contract)\s*(?:reference|number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "aadhaar": (r"\b(?:aadhaar|aadhar)\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([0-9][0-9 ]{8,14}[0-9])",),
     "pan": (r"\b(?:permanent account number|pan(?: card)?(?: number| no\.?)?)\s*[:#\-]?\s*([A-Z]{5}[0-9]{4}[A-Z])",),
     "passport": (r"\bpassport\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([A-Z][A-Z0-9]{6,9})",),
@@ -30,6 +43,7 @@ _IDENTIFIER_PATTERNS = {
     "address_proof": (r"\b(?:consumer|customer|account)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
     "payment_proof": (r"\b(?:transaction|utr|reference)\s*(?:id|number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
     "declaration": (r"\b(?:declaration|reference)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
+    "others": (r"\b(?:document|reference)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
 }
 
 _TABLE_TERMS = {
@@ -42,6 +56,9 @@ _INVOICE_COMPLETION_RE = re.compile(
     r"\b(?:grand\s+total|total\s+amount|total\s+due|amount\s+due|net\s+payable|"
     r"balance\s+due|total\s+of\s+items)\b",
     re.IGNORECASE,
+)
+_INVOICE_LABELLED_ID_RE = (
+    r"\binvoice\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
 )
 _CUSTOMER_LABEL_RE = re.compile(
     r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
@@ -61,6 +78,12 @@ _INVOICE_CONTINUATION_DEFAULTS = {
     "column_alignment_tolerance": 0.05,
     "minimum_customer_chars": 4,
 }
+_MIXED_DOCUMENT_DEFAULTS = {
+    "minimum_distinct_identifiers": 2,
+    "minimum_distinct_person_names": 2,
+    "minimum_name_characters": 4,
+}
+_PERSON_IDENTITY_LABELS = {"aadhaar", "pan", "passport", "driving_licence"}
 _BANK_NAME_RE = re.compile(r"^\s*(?:bank\s+name|name\s+of\s+bank|bank)\s*[:\-]\s*(.{2,80})$", re.IGNORECASE)
 
 
@@ -88,21 +111,91 @@ def _identifier(label, text):
     return None
 
 
+def _distinct_identifiers(label, text):
+    patterns = (
+        (*_INVOICE_LABELLED_ID_RE, *INVOICE_NO_PATTERNS)
+        if label == "invoice" else _IDENTIFIER_PATTERNS.get(label, ())
+    )
+    values = []
+    for line in text.splitlines():
+        if label == "invoice" and re.search(r"\b(?:original|against)\s+invoice\b", line, re.IGNORECASE):
+            continue
+        for pattern in patterns:
+            for match in re.finditer(pattern, line, re.IGNORECASE):
+                identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                if label == "aadhaar" and (not identifier.isdigit() or len(identifier) != 12):
+                    continue
+                if not any(
+                    fuzzy_equal(identifier, existing) if label == "invoice" else identifier == existing
+                    for existing in values
+                ):
+                    values.append(identifier)
+    return values
+
+
+def _distinct_person_names(text, minimum_characters):
+    values = []
+    for line in text.splitlines():
+        match = _NAME_RE.match(line)
+        if not match:
+            continue
+        name = normalize_text(match.group(1))
+        if len(re.sub(r"[^a-z0-9]", "", name)) < minimum_characters:
+            continue
+        if name not in values:
+            values.append(name)
+    return values
+
+
+def mark_mixed_document_pages(results, settings=None):
+    """Mark a classified page UNKNOWN when its own text identifies multiple documents."""
+    settings = {**_MIXED_DOCUMENT_DEFAULTS, **(settings or {})}
+    for result in results:
+        label = result.get("label")
+        if label in ("UNKNOWN", "ERROR", "BLANK_PAGE") or result.get("status") == "ERROR":
+            continue
+        text = _text(result)
+        identifiers = _distinct_identifiers(label, text)
+        person_names = (
+            _distinct_person_names(text, settings["minimum_name_characters"])
+            if label in _PERSON_IDENTITY_LABELS else []
+        )
+        has_identifier_conflict = len(identifiers) >= settings["minimum_distinct_identifiers"]
+        has_person_conflict = len(person_names) >= settings["minimum_distinct_person_names"]
+        if not (has_identifier_conflict or has_person_conflict):
+            continue
+
+        identity_count = max(len(identifiers), len(person_names))
+        result.update(
+            label="UNKNOWN",
+            status="LOW EVIDENCE",
+            evidence_score=0.0,
+            reason=f"Multiple distinct {label.replace('_', ' ')} identities found on one page.",
+            mixed_document_conflict=True,
+            mixed_document_identity_count=identity_count,
+        )
+    return results
+
+
 def _named_values(text):
     values = {"name": None, "bank_name": None}
     for line in text.splitlines():
         name_match = _NAME_RE.match(line)
         bank_match = _BANK_NAME_RE.match(line)
+        bank_line = re.sub(
+            r"\bpage\s+\d+\s+(?:of|/)\s+\d+\b", "", line, flags=re.IGNORECASE
+        )
         if name_match and values["name"] is None:
             values["name"] = normalize_text(name_match.group(1))
         if bank_match and values["bank_name"] is None:
             values["bank_name"] = normalize_text(bank_match.group(1))
         elif (
             values["bank_name"] is None
-            and re.search(r"\bbank\b", line, re.IGNORECASE)
-            and not re.search(r"\b(?:statement|account|branch|ifsc)\b", line, re.IGNORECASE)
+            and re.search(r"\bbank\b", bank_line, re.IGNORECASE)
+            and not re.search(r"\d", bank_line)
+            and not re.search(r"\b(?:statement|account|branch|ifsc)\b", bank_line, re.IGNORECASE)
         ):
-            values["bank_name"] = normalize_text(line)
+            values["bank_name"] = normalize_text(bank_line)
     return values
 
 
@@ -122,11 +215,10 @@ def _aadhaar_back_side(text):
 
 
 def _has_continuation_marker(text_a, text_b):
-    opening_lines = "\n".join(text_b.splitlines()[:5])
-    closing_lines = "\n".join(text_a.splitlines()[-3:])
-    return bool(
-        re.search(CONTINUED_PATTERN, opening_lines, re.IGNORECASE)
-        or re.search(CONTINUED_PATTERN, closing_lines, re.IGNORECASE)
+    return any(
+        pattern.search(text)
+        for text in (text_a, text_b)
+        for pattern in (_CONTINUATION_ON_PAGE_RE, _STANDALONE_CONTINUED_RE)
     )
 
 
@@ -252,7 +344,10 @@ def _invoice_continues(previous, current, text_a, text_b, settings=None):
         page_a and page_b and page_a[1] == page_b[1]
         and page_b[0] == page_a[0] + 1
     )
-    numbering_reset = bool(page_b and page_b[0] == 1 and not sequential_pages)
+    numbering_reset = bool(
+        page_a and page_b and page_b[0] == 1
+        and page_b != page_a and not sequential_pages
+    )
     if numbering_reset or _invoice_complete(text_a):
         return False
 
@@ -260,6 +355,8 @@ def _invoice_continues(previous, current, text_a, text_b, settings=None):
     next_has_invoice_heading = document_title(text_b) == "invoice"
     if next_has_invoice_heading and not continued:
         return False
+    if continued:
+        return True
 
     customer_a = _invoice_customer(text_a, settings["minimum_customer_chars"])
     customer_b = _invoice_customer(text_b, settings["minimum_customer_chars"])
@@ -308,6 +405,10 @@ def _has_explicit_continuation(label, text_a, text_b, previous=None, current=Non
         if same_id or (name_a and name_a == name_b):
             return True
 
+    if label == "bank_statement" and _bank_statement_continues(text_a, text_b):
+        return True
+    if label == "vendor_agreement" and _vendor_agreement_continues(text_a, text_b):
+        return True
     if _page_number_continues(text_a, text_b) or _has_continuation_marker(text_a, text_b):
         return True
 
@@ -332,10 +433,120 @@ def _page_number_continues(text_a, text_b):
     )
 
 
+def _parsed_date(value):
+    for date_format in ("%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.datetime.strptime(value, date_format).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _bank_identity(text):
+    candidates = []
+    for line in text.splitlines():
+        bank_line = re.sub(
+            r"\bpage\s+\d+\s+(?:of|/)\s+\d+\b", "", line, flags=re.IGNORECASE
+        )
+        normalized = normalize_text(bank_line)
+        if "bank" not in normalized or re.search(r"\d", bank_line):
+            continue
+        identity = re.split(
+            r"\b(?:statement|account|branch|ifsc|page)\b", normalized, maxsplit=1
+        )[0].strip()
+        if len(identity.split()) >= 3:
+            candidates.append(identity)
+    return max(set(candidates), key=candidates.count) if candidates else None
+
+
+def _bank_period(text):
+    explicit = re.search(
+        r"\bperiod\s*:\s*(" + _DATE_TEXT_PATTERN + r")\s+to\s+(" + _DATE_TEXT_PATTERN + r")",
+        text,
+        re.IGNORECASE,
+    )
+    if explicit:
+        start, end = (_parsed_date(value) for value in explicit.groups())
+        if start and end:
+            return start, end
+
+    opening = re.search(
+        r"\bopening\s+balance\s*\(\s*(" + _DATE_TEXT_PATTERN + r")",
+        text,
+        re.IGNORECASE,
+    )
+    closing = re.search(
+        r"\bclosing\s+balance\s*\(\s*(" + _DATE_TEXT_PATTERN + r")",
+        text,
+        re.IGNORECASE,
+    )
+    if opening and closing:
+        start, end = (_parsed_date(opening.group(1)), _parsed_date(closing.group(1)))
+        if start and end:
+            return start, end
+    return None
+
+
+def _bank_transaction_dates(text):
+    dates = []
+    for line in text.splitlines():
+        match = _TRANSACTION_DATE_RE.match(line)
+        if match:
+            value = _parsed_date(match.group(1))
+            if value:
+                dates.append(value)
+    return dates
+
+
+def _bank_statement_continues(text_a, text_b):
+    bank_a, bank_b = _bank_identity(text_a), _bank_identity(text_b)
+    period_a, period_b = _bank_period(text_a), _bank_period(text_b)
+    dates_a, dates_b = _bank_transaction_dates(text_a), _bank_transaction_dates(text_b)
+    return bool(
+        bank_a and bank_a == bank_b
+        and period_a and period_a == period_b
+        and dates_a and dates_b and dates_b[0] > dates_a[-1]
+    )
+
+
+def _agreement_footer(text):
+    for line in reversed([line.strip() for line in text.splitlines() if line.strip()]):
+        normalized = normalize_text(line)
+        normalized = re.sub(r"\bpage\s+\d+\s+(?:of|/)\s+\d+\b", "", normalized).strip()
+        if "agreement" in normalized and len(normalized.split()) >= 3:
+            return normalized
+    return None
+
+
+def _vendor_agreement_continues(text_a, text_b):
+    clauses_a = [int(value) for value in _CLAUSE_NUMBER_RE.findall(text_a)]
+    clauses_b = [int(value) for value in _CLAUSE_NUMBER_RE.findall(text_b)]
+    footer_a, footer_b = _agreement_footer(text_a), _agreement_footer(text_b)
+    return bool(
+        clauses_a and clauses_b
+        and clauses_b[0] == clauses_a[-1] + 1
+        and footer_a and footer_a == footer_b
+    )
+
+
+def _previous_document_complete(label, text):
+    if label == "invoice":
+        return _invoice_complete(text)
+    completion_patterns = {
+        "bank_statement": r"\b(?:end\s+of\s+statement|closing\s+balance)\b",
+        "purchase_order": r"\b(?:total\s+po\s+value|net\s+order\s+value|total\s+order\s+value)\b",
+        "vendor_agreement": r"\bin\s+witness\s+whereof\b",
+    }
+    pattern = completion_patterns.get(label)
+    return bool(pattern and re.search(pattern, text, re.IGNORECASE))
+
+
 def inherit_continuation_types(results, invoice_settings=None):
     """Inherit the prior type only for weak pages with continuation evidence."""
     for index in range(1, len(results)):
         previous, current = results[index - 1], results[index]
+        if current.get("mixed_document_conflict"):
+            continue
         if previous.get("label") in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
             continue
         if current.get("label") in ("BLANK_PAGE", "ERROR"):
@@ -378,6 +589,8 @@ def _continues(previous, current, invoice_settings=None):
         return False
     id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
     if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
+        return False
+    if _previous_document_complete(label, text_a):
         return False
     return _has_explicit_continuation(
         label, text_a, text_b, previous, current, invoice_settings

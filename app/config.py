@@ -32,6 +32,11 @@ DEFAULT_CONFIG = {
         "column_alignment_tolerance": 0.05,
         "minimum_customer_chars": 4,
     },
+    "mixed_document_detection": {
+        "minimum_distinct_identifiers": 2,
+        "minimum_distinct_person_names": 2,
+        "minimum_name_characters": 4,
+    },
     "ocr": {"render_zoom": 300 / 72, "retry_on_failure": True},
     "image_model": {"enabled": True, "repo": "nutrientdocs/document-classification-v1", "device": "auto",
                     "skip_when_ocr_evidence": 0.0, "prompts": DEFAULT_IMAGE_PROMPTS},

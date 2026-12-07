@@ -69,6 +69,19 @@ class ClassificationScoringTests(unittest.TestCase):
                 self.assertEqual(scores["purchase_order"], expected_score)
                 self.assertEqual(matched["purchase_order"]["document title"], 4)
 
+    def test_purchase_order_title_split_across_extracted_lines_is_recognized(self):
+        text = (
+            "Malabar Marine & Logistics Corp. PURCHASE\n"
+            "Willingdon Island Harbour Road, Kochi 682003 | GSTIN:\n"
+            "32AABCM6612P1Z9 ORDER\n"
+            "PO Number: PO-MML-2026-4418\nSupplier: Cochin Shipyard"
+        )
+
+        scores, _ = engine.text_evidence(text, self.cfg)
+
+        self.assertEqual(engine.document_title(text), "purchase_order")
+        self.assertEqual(max(scores, key=scores.get), "purchase_order")
+
     def test_title_beyond_first_eight_lines_does_not_receive_title_boost(self):
         text = "Company information\n" * 8 + "INVOICE\nInvoice Number: INV-10001"
 

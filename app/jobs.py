@@ -14,7 +14,7 @@ except ImportError:
 
 from . import config as cfgmod
 from . import convert, engine, pdf_output
-from .segmentation import inherit_continuation_types, segment_pages
+from .segmentation import inherit_continuation_types, mark_mixed_document_pages, segment_pages
 
 log = logging.getLogger("docapp.jobs")
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,6 +147,7 @@ class JobManager:
             job["done_pages"] = i + 1
             log.info("job %s page %d/%d -> %s (%.2f, %s) %.1fs", job["id"], i + 1, len(doc), r["label"], r["evidence_score"], r["status"], r.get("total_time", 0))
         doc.close()
+        results = mark_mixed_document_pages(results, cfg.get("mixed_document_detection"))
         invoice_settings = cfg.get("invoice_continuation")
         results = inherit_continuation_types(results, invoice_settings)
         job["pages"] = [
