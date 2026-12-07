@@ -38,9 +38,13 @@ _TABLE_TERMS = {
     "date", "transaction", "reference",
 }
 _TABLE_WORD_RE = re.compile(r"[a-z]+", re.IGNORECASE)
-_TERMINAL_RE = re.compile(
-    r"\b(?:grand\s+total|total\s+due|amount\s+due|net\s+payable|balance\s+due|closing\s+balance|"
-    r"received\s+by|authorized\s+signatory|authorised\s+signatory|end\s+of\s+statement)\b",
+_INVOICE_COMPLETION_RE = re.compile(
+    r"\b(?:grand\s+total|total\s+amount|total\s+due|amount\s+due|net\s+payable|"
+    r"balance\s+due|total\s+of\s+items)\b",
+    re.IGNORECASE,
+)
+_CUSTOMER_LABEL_RE = re.compile(
+    r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
     re.IGNORECASE,
 )
 _NAME_RE = re.compile(
@@ -48,6 +52,15 @@ _NAME_RE = re.compile(
     r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|name)\s*[:\-]\s*(.{2,80})$",
     re.IGNORECASE,
 )
+_INVOICE_CONTINUATION_DEFAULTS = {
+    "minimum_header_terms": 2,
+    "minimum_header_similarity": 0.5,
+    "minimum_missing_id_signals": 2,
+    "table_edge_margin": 0.08,
+    "table_width_tolerance": 0.06,
+    "column_alignment_tolerance": 0.05,
+    "minimum_customer_chars": 4,
+}
 _BANK_NAME_RE = re.compile(r"^\s*(?:bank\s+name|name\s+of\s+bank|bank)\s*[:\-]\s*(.{2,80})$", re.IGNORECASE)
 
 
@@ -117,10 +130,175 @@ def _has_continuation_marker(text_a, text_b):
     )
 
 
-def _has_explicit_continuation(label, text_a, text_b):
-    id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
+def _invoice_settings(settings):
+    return {**_INVOICE_CONTINUATION_DEFAULTS, **(settings or {})}
+
+
+def _invoice_customer(text, minimum_chars):
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        match = _CUSTOMER_LABEL_RE.match(line)
+        if not match:
+            continue
+        value = match.group(1).strip(" :-")
+        if not value and index + 1 < len(lines):
+            candidate = lines[index + 1].strip()
+            if candidate and not re.match(r"^[A-Z][A-Z .]+[:#]", candidate, re.IGNORECASE):
+                value = candidate
+        value = normalize_text(value)
+        if len(re.sub(r"[^a-z0-9]", "", value)) >= minimum_chars:
+            return value
+    return None
+
+
+def _invoice_header_terms(text):
+    return _table_header_terms(text)
+
+
+def _invoice_header_similarity(text_a, text_b, settings):
+    terms_a = _invoice_header_terms(text_a)
+    terms_b = _invoice_header_terms(text_b)
+    minimum_terms = settings["minimum_header_terms"]
+    if len(terms_a) < minimum_terms or len(terms_b) < minimum_terms:
+        return 0.0
+    return len(terms_a & terms_b) / len(terms_a | terms_b)
+
+
+def _table_blocks(page):
+    valid = []
+    for block in page.get("blocks", []):
+        bbox = block.get("bbox")
+        if block.get("type") != "table" or not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+            continue
+        try:
+            x0, y0, x1, y1 = map(float, bbox)
+        except (TypeError, ValueError):
+            continue
+        if x1 > x0 and y1 > y0:
+            valid.append((block, (x0, y0, x1, y1)))
+    return valid
+
+
+def _structural_table_signals(previous, current, settings):
+    tables_a, tables_b = _table_blocks(previous), _table_blocks(current)
+    if not tables_a or not tables_b:
+        return {}
+    table_a = max(tables_a, key=lambda item: item[1][3])
+    table_b = min(tables_b, key=lambda item: item[1][1])
+    _, bbox_a = table_a
+    _, bbox_b = table_b
+    signals = {}
+
+    height_a, height_b = previous.get("page_height"), current.get("page_height")
+    edge_margin = settings["table_edge_margin"]
+    if (
+        isinstance(height_a, (int, float)) and height_a > 0
+        and isinstance(height_b, (int, float)) and height_b > 0
+    ):
+        signals["table_at_page_edges"] = (
+            bbox_a[3] >= height_a * (1 - edge_margin)
+            and bbox_b[1] <= height_b * edge_margin
+        )
+
+    width_a, width_b = previous.get("page_width"), current.get("page_width")
+    if (
+        isinstance(width_a, (int, float)) and width_a > 0
+        and isinstance(width_b, (int, float)) and width_b > 0
+    ):
+        relative_width_a = (bbox_a[2] - bbox_a[0]) / width_a
+        relative_width_b = (bbox_b[2] - bbox_b[0]) / width_b
+        signals["table_width_matches"] = (
+            abs(relative_width_a - relative_width_b)
+            <= settings["table_width_tolerance"]
+        )
+
+    columns_a = table_a[0].get("columns")
+    columns_b = table_b[0].get("columns")
+    if (
+        isinstance(columns_a, (list, tuple)) and isinstance(columns_b, (list, tuple))
+        and len(columns_a) >= 3 and len(columns_a) == len(columns_b)
+    ):
+        span_a, span_b = bbox_a[2] - bbox_a[0], bbox_b[2] - bbox_b[0]
+        try:
+            normalized_a = [(float(value) - bbox_a[0]) / span_a for value in columns_a]
+            normalized_b = [(float(value) - bbox_b[0]) / span_b for value in columns_b]
+        except (TypeError, ValueError, ZeroDivisionError):
+            pass
+        else:
+            tolerance = settings["column_alignment_tolerance"]
+            signals["column_alignment_matches"] = all(
+                abs(value_a - value_b) <= tolerance
+                for value_a, value_b in zip(normalized_a, normalized_b)
+            )
+    return signals
+
+
+def _invoice_complete(text):
+    return bool(has_grand_total(text) or _INVOICE_COMPLETION_RE.search(text))
+
+
+def _invoice_continues(previous, current, text_a, text_b, settings=None):
+    settings = _invoice_settings(settings)
+    id_a, id_b = _identifier("invoice", text_a), _identifier("invoice", text_b)
     if id_a and id_b:
-        if not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
+        if not fuzzy_equal(id_a, id_b):
+            return False
+    elif id_b and not id_a:
+        return False
+
+    page_a = extract_page_numbering(text_a)
+    page_b = extract_page_numbering(text_b)
+    sequential_pages = bool(
+        page_a and page_b and page_a[1] == page_b[1]
+        and page_b[0] == page_a[0] + 1
+    )
+    numbering_reset = bool(page_b and page_b[0] == 1 and not sequential_pages)
+    if numbering_reset or _invoice_complete(text_a):
+        return False
+
+    continued = _has_continuation_marker(text_a, text_b)
+    next_has_invoice_heading = document_title(text_b) == "invoice"
+    if next_has_invoice_heading and not continued:
+        return False
+
+    customer_a = _invoice_customer(text_a, settings["minimum_customer_chars"])
+    customer_b = _invoice_customer(text_b, settings["minimum_customer_chars"])
+    if customer_a and customer_b and customer_a != customer_b:
+        return False
+    same_customer = bool(customer_a and customer_b and customer_a == customer_b)
+
+    if id_a and id_b:
+        return True
+
+    header_similarity = _invoice_header_similarity(text_a, text_b, settings)
+    header_matches = header_similarity >= settings["minimum_header_similarity"]
+    structure = _structural_table_signals(previous, current, settings)
+    table_edge_match = structure.get("table_at_page_edges", False)
+    table_width_match = structure.get("table_width_matches", False)
+    column_match = structure.get("column_alignment_matches", False)
+
+    support_signals = sum((
+        sequential_pages,
+        continued,
+        same_customer,
+        header_matches,
+        table_edge_match,
+        table_width_match,
+        column_match,
+    ))
+    independent_continuation_evidence = sequential_pages or continued or same_customer
+    return (
+        support_signals >= settings["minimum_missing_id_signals"]
+        and independent_continuation_evidence
+    )
+
+
+def _has_explicit_continuation(label, text_a, text_b, previous=None, current=None, settings=None):
+    id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
+    if label == "invoice":
+        return _invoice_continues(previous or {}, current or {}, text_a, text_b, settings)
+    if id_a and id_b:
+        if id_a != id_b:
             return False
         return True
 
@@ -133,25 +311,11 @@ def _has_explicit_continuation(label, text_a, text_b):
     if _page_number_continues(text_a, text_b) or _has_continuation_marker(text_a, text_b):
         return True
 
-    if label == "invoice" and not _has_any_document_heading(text_b):
-        terms_a = _table_header_terms(text_a)
-        terms_b = _table_header_terms("\n".join(text_b.splitlines()[:10]))
-        table_evidence = len(terms_a) >= 3 and (
-            len(terms_a & terms_b) >= 2 or (id_a and len(terms_b) >= 2)
-        )
-        previous_complete = has_grand_total(text_a) or bool(_TERMINAL_RE.search(text_a))
-        return table_evidence and not previous_complete
     return False
 
 
 def _table_header_terms(text):
     return {word.lower() for word in _TABLE_WORD_RE.findall(text)} & _TABLE_TERMS
-
-
-def _table_continues(text_a, text_b):
-    terms_a = _table_header_terms(text_a)
-    terms_b = _table_header_terms("\n".join(text_b.splitlines()[:10]))
-    return len(terms_a & terms_b) >= 2 and len(terms_a) >= 3
 
 
 def _has_any_document_heading(text):
@@ -168,7 +332,7 @@ def _page_number_continues(text_a, text_b):
     )
 
 
-def inherit_continuation_types(results):
+def inherit_continuation_types(results, invoice_settings=None):
     """Inherit the prior type only for weak pages with continuation evidence."""
     for index in range(1, len(results)):
         previous, current = results[index - 1], results[index]
@@ -189,7 +353,9 @@ def inherit_continuation_types(results):
         id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
         if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
             continue
-        if not _has_explicit_continuation(label, text_a, text_b):
+        if not _has_explicit_continuation(
+            label, text_a, text_b, previous, current, invoice_settings
+        ):
             continue
 
         current["label"] = label
@@ -197,7 +363,7 @@ def inherit_continuation_types(results):
     return results
 
 
-def _continues(previous, current):
+def _continues(previous, current, invoice_settings=None):
     label = previous.get("label")
     if label != current.get("label") or label in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
         return False
@@ -213,10 +379,12 @@ def _continues(previous, current):
     id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
     if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
         return False
-    return _has_explicit_continuation(label, text_a, text_b)
+    return _has_explicit_continuation(
+        label, text_a, text_b, previous, current, invoice_settings
+    )
 
 
-def segment_pages(results):
+def segment_pages(results, invoice_settings=None):
     """Return 0-based contiguous page groups, splitting on uncertain boundaries."""
     if not results:
         return []
@@ -224,7 +392,7 @@ def segment_pages(results):
     for index in range(1, len(results)):
         if results[index].get("continuation_inherited") and results[index - 1].get("label") == results[index].get("label"):
             groups[-1].append(index)
-        elif _continues(results[index - 1], results[index]):
+        elif _continues(results[index - 1], results[index], invoice_settings):
             groups[-1].append(index)
         else:
             groups.append([index])

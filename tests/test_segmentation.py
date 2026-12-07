@@ -110,9 +110,147 @@ class SegmentPagesTests(unittest.TestCase):
 
     def test_continuing_table_without_repeated_invoice_number_continues(self):
         results = [
-            page("invoice", "Invoice\nDescription Quantity Unit Price Amount\nWidget 2 5 10"),
+            page("invoice", "Invoice Number: INV-10001\nBill To: Acme Tools\nPage 1 of 3\n"
+                 "Description Quantity Unit Price Amount\nWidget 2 5 10"),
+            page("invoice", "Bill To: Acme Tools\nPage 2 of 3\n"
+                 "Description Quantity Unit Price Amount\nGadget 3 4 12"),
+            page("invoice", "Bill To: Acme Tools\nPage 3 of 3\n"
+                 "Description Quantity Unit Price Amount\nPart 4 2 8"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1, 2]])
+
+    def test_multi_page_invoice_continuation_writes_one_pdf(self):
+        results = [
+            page("invoice", "Invoice Number: INV-10101\nBill To: Acme Tools\nPage 1 of 3\n"
+                 "Description Quantity Unit Price Amount\nWidget 2 5 10"),
+            page("invoice", "Bill To: Acme Tools\nPage 2 of 3\n"
+                 "Description Quantity Unit Price Amount\nGadget 3 4 12"),
+            page("invoice", "Bill To: Acme Tools\nPage 3 of 3\n"
+                 "Description Quantity Unit Price Amount\nPart 4 2 8"),
+        ]
+        groups = segment_pages(results)
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
+        cfg["overwrite_existing"] = True
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "continued-invoice.pdf"
+            source_doc = pymupdf.open()
+            for number in range(1, 4):
+                source_page = source_doc.new_page()
+                source_page.insert_text((72, 72), f"Invoice page {number}")
+            source_doc.save(source)
+            source_doc.close()
+
+            _, files = pdf_output.write_outputs(
+                source, results, root / "output", cfg, groups=groups
+            )
+
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0]["pages"], [1, 2, 3])
+            output_doc = pymupdf.open(files[0]["file"])
+            self.assertEqual(len(output_doc), 3)
+            output_doc.close()
+
+    def test_matching_table_headers_alone_do_not_merge_separate_invoices(self):
+        results = [
+            page("invoice", "INVOICE\nInvoice No: INV-20001\nBill To: Acme\n"
+                 "Description Quantity Unit Price Amount\nWidget 2 5 10"),
+            page("invoice", "INVOICE\nInvoice No: INV-20002\nBill To: Acme\n"
+                 "Description Quantity Unit Price Amount\nGadget 3 4 12"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_same_invoice_can_continue_with_a_different_table_layout(self):
+        results = [
+            page("invoice", "Invoice Number: INV-31001\nPage 1 of 2\n"
+                 "Description Qty Rate Amount\nWidget 2 5 10"),
+            page("invoice", "Invoice Number: INV-31001\nPage 2 of 2\n"
+                 "Item Details Units Price Tax Total\nGadget 3 4 2 14"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_invoice_number_missing_on_continuation_uses_multiple_signals(self):
+        results = [
+            page("invoice", "Invoice Number: INV-32001\nBill To: Acme Tools\nPage 1 of 3\n"
+                 "Description Quantity Unit Price Amount\nWidget 2 5 10"),
+            page("invoice", "Bill To: Acme Tools\nPage 2 of 3\n"
+                 "Description Quantity Unit Price Amount\nGadget 3 4 12"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_invoice_number_missing_without_independent_evidence_splits(self):
+        results = [
+            page("invoice", "Invoice Number: INV-33001\nDescription Quantity Unit Price Amount"),
             page("invoice", "Description Quantity Unit Price Amount\nGadget 3 4 12"),
         ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_customer_mismatch_splits_even_when_invoice_number_matches(self):
+        results = [
+            page("invoice", "Invoice Number: INV-33501\nBill To: Acme Tools\nPage 1 of 2\n"
+                 "Description Quantity Unit Price Amount"),
+            page("invoice", "Invoice Number: INV-33501\nBill To: Northwind Parts\nPage 2 of 2\n"
+                 "Description Quantity Unit Price Amount"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_grand_total_before_new_invoice_heading_splits(self):
+        results = [
+            page("invoice", "Invoice Number: INV-34001\nDescription Quantity Unit Price Amount\nGrand Total 100"),
+            page("invoice", "INVOICE\nInvoice Number: INV-34002\nDescription Quantity Unit Price Amount\nGrand Total 200"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_error_or_missing_table_information_does_not_merge(self):
+        error_results = [
+            page("invoice", "Invoice Number: INV-35001\nPage 1 of 2"),
+            page("invoice", "Invoice Number: INV-35001\nPage 2 of 2", status="ERROR"),
+        ]
+        missing_information = [
+            page("invoice", "Invoice Number: INV-36001"),
+            page("invoice", "unreadable"),
+        ]
+
+        self.assertEqual(segment_pages(error_results), [[0], [1]])
+        self.assertEqual(segment_pages(missing_information), [[0], [1]])
+
+    def test_missing_invoice_id_signal_threshold_is_configurable(self):
+        results = [
+            page("invoice", "Invoice Number: INV-37001\nBill To: Acme Tools\nPage 1 of 2\n"
+                 "Description Quantity Unit Price Amount"),
+            page("invoice", "Bill To: Acme Tools\nPage 2 of 2\n"
+                 "Description Quantity Unit Price Amount"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+        self.assertEqual(
+            segment_pages(results, {"minimum_missing_id_signals": 4}),
+            [[0], [1]],
+        )
+
+    def test_optional_structural_table_geometry_supports_continuation(self):
+        results = [
+            page("invoice", "Bill To: Acme Tools\nDescription Quantity Amount\nRows continue"),
+            page("invoice", "Bill To: Acme Tools\nDescription Quantity Amount\nMore rows"),
+        ]
+        results[0].update(
+            page_height=1000,
+            page_width=800,
+            blocks=[{"type": "table", "bbox": [40, 750, 760, 990], "columns": [40, 760]}],
+        )
+        results[1].update(
+            page_height=1000,
+            page_width=800,
+            blocks=[{"type": "table", "bbox": [40, 10, 760, 350], "columns": [40, 760]}],
+        )
 
         self.assertEqual(segment_pages(results), [[0, 1]])
 

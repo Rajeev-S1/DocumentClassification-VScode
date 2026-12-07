@@ -147,7 +147,8 @@ class JobManager:
             job["done_pages"] = i + 1
             log.info("job %s page %d/%d -> %s (%.2f, %s) %.1fs", job["id"], i + 1, len(doc), r["label"], r["evidence_score"], r["status"], r.get("total_time", 0))
         doc.close()
-        results = inherit_continuation_types(results)
+        invoice_settings = cfg.get("invoice_continuation")
+        results = inherit_continuation_types(results, invoice_settings)
         job["pages"] = [
             {k: v for k, v in r.items() if k not in ("ocr_lines", "continuation_inherited")} | {"page": i + 1}
             for i, r in enumerate(results)
@@ -155,7 +156,7 @@ class JobManager:
         job["counts"] = {}
         for result in results:
             job["counts"][result["label"]] = job["counts"].get(result["label"], 0) + 1
-        page_groups = segment_pages(results)
+        page_groups = segment_pages(results, invoice_settings)
         log.info("job %s segmented into %d document(s): %s", job["id"], len(page_groups), page_groups)
         job_dir, files = pdf_output.write_outputs(
             pdf_path, results, out_root, cfg, name=Path(job["filename"]).stem, groups=page_groups

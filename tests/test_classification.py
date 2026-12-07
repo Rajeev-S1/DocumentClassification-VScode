@@ -253,13 +253,14 @@ class ClassificationScoringTests(unittest.TestCase):
             {
                 "label": "invoice",
                 "status": "HIGH EVIDENCE",
-                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nDescription Quantity Unit Price Amount",
+                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nPage 1 of 2\n"
+                "Description Quantity Unit Price Amount",
                 "ocr_scores": {"invoice": 0.8},
             },
             {
                 "label": "UNKNOWN",
                 "status": "LOW EVIDENCE",
-                "ocr_text": "Description Quantity Unit Price Amount\nWidget 2 5 10",
+                "ocr_text": "Page 2 of 2\nDescription Quantity Unit Price Amount\nWidget 2 5 10",
                 "ocr_scores": {"invoice": 0.2},
             },
         ]
@@ -275,13 +276,15 @@ class ClassificationScoringTests(unittest.TestCase):
             {
                 "label": "invoice",
                 "status": "HIGH EVIDENCE",
-                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nDescription Quantity Unit Price Amount",
+                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nPage 1 of 2\n"
+                "Description Quantity Unit Price Amount",
                 "ocr_scores": {"invoice": 0.8},
             },
             {
                 "label": "purchase_order",
                 "status": "LOW EVIDENCE",
-                "ocr_text": "P.O. NUMBER\nBPXPO-00537\nDescription Quantity Unit Price Amount",
+                "ocr_text": "Page 2 of 2\nP.O. NUMBER\nBPXPO-00537\n"
+                "Description Quantity Unit Price Amount",
                 "ocr_scores": {"purchase_order": 0.3},
             },
         ]
@@ -296,12 +299,13 @@ class ClassificationScoringTests(unittest.TestCase):
             {
                 "label": "invoice",
                 "status": "HIGH EVIDENCE",
-                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nDescription Quantity Unit Price Amount\nItem 1",
+                "ocr_text": "INVOICE\nInvoice Number: INV-10001\nPage 1 of 2\n"
+                "Description Quantity Unit Price Amount\nItem 1",
             },
             {
                 "label": "invoice",
                 "status": "HIGH EVIDENCE",
-                "ocr_text": "Item 2\nSubtotal\nSales Tax\nTotal Due",
+                "ocr_text": "Page 2 of 2\nContinued\nItem 2\nSubtotal\nSales Tax\nTotal Due",
             },
         ]
 
