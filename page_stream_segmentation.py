@@ -32,6 +32,7 @@ from typing import Any, Optional
 # ---------------------------------------------------------------------------
 
 INVOICE_NO_PATTERNS = [
+    r"\b(?:(?:tax\s+)?invoice|bill)\s*(?:number\b|no\b\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
     r"invoice\s*number\D{0,3}(\d{5,})",
     r"invoice\s*(?:no\.?|#)\s*[:\-]?\s*(\d{4,})",
     r"\b(INV[\-\s]?\d[A-Za-z0-9\-\/]{2,})",
@@ -79,7 +80,7 @@ def extract_invoice_number(text: str):
     return None
 
 
-INVOICE_LABEL_TOKEN_PATTERN = r"invoice\s*(?:number|no\.?|#)"
+INVOICE_LABEL_TOKEN_PATTERN = r"\b(?:(?:tax\s+)?invoice|bill)\s*(?:number\b|no\b\.?|#)"
 BARE_ID_TOKEN_PATTERN = r"^[A-Za-z]{0,3}\d{4,}$"
 
 

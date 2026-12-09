@@ -215,6 +215,153 @@ class SegmentPagesTests(unittest.TestCase):
             "address_proof",
         )
 
+    def test_long_supported_title_variants_and_generic_circular_are_recognized(self):
+        examples = {
+            "CERTIFICATE OF RESIDENCE / ADDRESS PROOF": "address_proof",
+            "SELF-DECLARATION AND COMPLIANCE UNDERTAKING": "declaration",
+            "PERMANENT ACCOUNT NUMBER CARD (SPECIMEN)": "pan",
+            "PAYMENT CONFIRMATION ADVICE": "payment_proof",
+            "INTERNAL ADMINISTRATIVE CIRCULAR": "others",
+        }
+        for text, expected in examples.items():
+            with self.subTest(text=text):
+                self.assertEqual(engine.document_title(text), expected)
+
+    def test_repeated_invoice_heading_with_identifier_and_party_aliases_splits(self):
+        results = [
+            page(
+                "invoice",
+                "TAX INVOICE\nNorth Components Ltd.\n"
+                "Invoice No VPC/2026/1001\nBilled to: Meridian Engineering Ltd.",
+            ),
+            page(
+                "invoice",
+                "COMMERCIAL INVOICE\nSouth Office Supplies Ltd.\n"
+                "Bill No DOS/2026/2001\nCustomer Name Crestline Services Ltd.",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_repeated_bank_heading_with_account_and_holder_aliases_splits(self):
+        results = [
+            page(
+                "bank_statement",
+                "STATEMENT OF ACCOUNT\nNorth Bank Ltd.\n"
+                "Account No 100001\nAccount Holder Jane Doe",
+            ),
+            page(
+                "bank_statement",
+                "SAVINGS ACCOUNT STATEMENT\nSouth Bank Ltd.\n"
+                "A/C Number 200002\nCustomer Name Alex Roe",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_repeated_invoice_heading_with_identical_identity_continues(self):
+        results = [
+            page(
+                "invoice",
+                "TAX INVOICE\nNorth Components Ltd.\n"
+                "Invoice No INV-10001\nBilled to: Meridian Engineering Ltd.",
+            ),
+            page(
+                "invoice",
+                "COMMERCIAL INVOICE\nNorth Components Ltd.\n"
+                "Invoice Number: INV-10001\nCustomer Name: Meridian Engineering Ltd.",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_untitled_page_with_same_party_uses_normalized_party_alias(self):
+        results = [
+            page(
+                "invoice",
+                "Tax Invoice\nInvoice No: INV-10001\nBilled to: Meridian Engineering Ltd.",
+            ),
+            page("invoice", "Customer Name: Meridian Engineering Ltd.\nItem Description Quantity"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_page_three_alias_conflict_is_checked_against_group_first_page(self):
+        results = [
+            page("bank_statement", "Account No: 100001\nAccount Holder: Jane Doe"),
+            page("bank_statement", "Customer Name: Jane Doe\nTransaction Date Amount"),
+            page("bank_statement", "A/C Number: 200002\nName: Jane Doe"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1], [2]])
+
+    def test_unknown_title_with_different_organization_starts_others_document(self):
+        results = [
+            page(
+                "bank_statement",
+                "Statement of Account\nNorth Bank Ltd.\n"
+                "Account No: 100001\nAccount Holder: Jane Doe",
+            ),
+            page("bank_statement", "Account Holder: Jane Doe\nTransaction Date Amount"),
+            page(
+                "others",
+                "FACILITY OPERATIONS CIRCULAR\nSouth Services Ltd.\n"
+                "Circular No: SC-20001\nIssue Date: 01 Jan 2026",
+            ),
+        ]
+
+        inherit_continuation_types(results)
+
+        self.assertEqual([result["label"] for result in results], [
+            "bank_statement", "bank_statement", "others",
+        ])
+        self.assertEqual(segment_pages(results), [[0, 1], [2]])
+
+    def test_unknown_title_with_different_document_number_starts_others_document(self):
+        results = [
+            page(
+                "others",
+                "FACILITY INSPECTION REPORT\nNorth Services Ltd.\n"
+                "Report No: RP-10001\nIssue Date: 01 Jan 2026",
+            ),
+            page(
+                "others",
+                "FACILITY INSPECTION REPORT\nNorth Services Ltd.\n"
+                "Report No: RP-20001\nIssue Date: 02 Jan 2026",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_declaration_continuation_starting_mid_sentence_stays_together(self):
+        results = [
+            page(
+                "declaration",
+                "Annual Compliance Declaration\nRef No: DC-1001\n"
+                "I hereby confirm the particulars listed below.",
+            ),
+            page(
+                "declaration",
+                "regulatory authority as of the date of this declaration.\n"
+                "The information above is true and correct.",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_table_mentions_of_type_words_are_not_headings_or_boundaries(self):
+        results = [
+            page("receipt", "Receipt\nReceipt No: RC-1001\nReceived from: Acme"),
+            page(
+                "cancelled_cheque",
+                "Item     Invoice     Cheque     Licence     Qty\n"
+                "Parts    1           1          1            2",
+            ),
+        ]
+
+        self.assertIsNone(engine.document_title(results[1]["ocr_text"]))
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
     def test_passport_details_text_is_not_a_different_passport_number(self):
         results = [
             page("passport", "PASSPORT (SPECIMEN)\nPassport No: Z0000000\nSurname: Verma"),

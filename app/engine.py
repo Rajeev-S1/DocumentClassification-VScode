@@ -36,38 +36,43 @@ def strip_ignored(norm_text, patterns):
 _TITLE_FIELD_SUFFIXES = {
     "date", "number", "no", "amount", "id", "reference", "expiry", "validity",
 }
+_TITLE_TABLE_TERMS = {
+    "amount", "balance", "credit", "date", "debit", "description", "item",
+    "items", "particulars", "qty", "quantity", "rate", "tax", "total",
+    "transaction", "unit",
+}
 _TITLE_TRAILING_TAGS = {
     "advice", "card", "certificate", "copy", "document", "original", "residence", "specimen",
 }
 _GENERIC_DOCUMENT_TITLE_TERMS = {
     "bill", "certificate", "checklist", "form", "letter", "log", "memo", "minutes",
-    "notice", "record", "report", "schedule", "statement", "summary",
+    "notice", "record", "report", "schedule", "statement", "summary", "circular",
 }
 
 
 def _title_line_match(line, normalized, phrase, match):
     if ":" in line or re.search(r"\d", line):
         return False
+    words = re.findall(r"[A-Za-z]+", line)
+    phrase_words = set(normalize_text(phrase).split())
+    if (
+        not words
+        or len(words) > 12
+        or not all(
+            word.isupper() or word[0].isupper()
+            or word.lower() in phrase_words
+            or word.lower() in {"a", "and", "by", "for", "from", "in", "of", "on", "the", "to", "with"}
+            for word in words
+        )
+        or _TITLE_TABLE_TERMS.intersection(
+            word.lower() for word in words if word.lower() not in phrase_words
+        )
+    ):
+        return False
     following = normalized[match.end():].strip().split()
     if following and following[0] in _TITLE_FIELD_SUFFIXES:
         return False
-    if match.end() == len(normalized):
-        prefix = line[:match.start()]
-        prefix_words = re.findall(r"[A-Za-z]+", prefix)
-        return (
-            len(prefix_words) <= 4
-            and all(word.istitle() or word.isupper() for word in prefix_words)
-            and not {
-                "a", "an", "and", "are", "by", "for", "from", "is", "of",
-                "on", "the", "to", "was", "were", "with",
-            }.intersection(word.lower() for word in prefix_words)
-        )
-    return (
-        match.start() == 0
-        and (line.strip().isupper() or line.strip().istitle())
-        and len(normalized.split()) <= 8
-        and set(following) <= _TITLE_TRAILING_TAGS
-    )
+    return True
 
 
 def _generic_document_title(lines):
@@ -79,6 +84,7 @@ def _generic_document_title(lines):
             and not re.search(r"[:\d]", raw)
             and any(word.lower() in _GENERIC_DOCUMENT_TITLE_TERMS for word in words)
             and all(word.isupper() or word[0].isupper() for word in words)
+            and not _TITLE_TABLE_TERMS.intersection(word.lower() for word in words)
         ):
             return "others"
     return None

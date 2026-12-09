@@ -36,15 +36,21 @@ _IDENTIFIER_PATTERNS = {
     "pan": (r"\b(?:permanent account number|pan(?: card)?(?: number| no\.?)?)\s*[:#\-]?\s*([A-Z]{5}[0-9]{4}[A-Z])",),
     "passport": (r"\bpassport\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z][A-Z0-9]{6,9})",),
     "driving_licence": (r"\b(?:driving )?licen[cs]e\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{4,})",),
-    "bank_statement": (r"\baccount\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
+    "bank_statement": (
+        r"\b(?:account|a\s*/\s*c)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",
+    ),
     "cancelled_cheque": (r"\bcheque\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{2,})",),
     "delivery_challan": (r"\b(?:delivery )?challan\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "eway_bill": (r"\b(?:e[\s-]?way bill|ewb)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
     "lorry_receipt": (r"\b(?:lorry receipt|lr|consignment note)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
-    "address_proof": (r"\b(?:consumer|customer|account)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
+    "address_proof": (
+        r"\b(?:consumer|customer|account|a\s*/\s*c)\s*(?:number|no\.?|id|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{3,})",
+    ),
     "payment_proof": (r"\b(?:transaction|utr|reference)\s*(?:id|number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
-    "declaration": (r"\b(?:declaration|reference)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
-    "others": (r"\b(?:document|reference)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
+    "declaration": (r"\b(?:declaration|reference|ref)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
+    "others": (
+        r"\b(?:document|reference|ref|report|circular)\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
+    ),
 }
 
 _TABLE_TERMS = {
@@ -59,20 +65,17 @@ _INVOICE_COMPLETION_RE = re.compile(
     re.IGNORECASE,
 )
 _INVOICE_LABELLED_ID_RE = (
-    r"invoice\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
+    r"\b(?:(?:tax\s+)?invoice|bill)\s*(?:number\b|no\b\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
 )
 _CUSTOMER_LABEL_RE = re.compile(
-    r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
+    r"^\s*(?:bill\s*to|billed\s*to|sold\s*to|issued\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
     re.IGNORECASE,
 )
 _NAME_RE = re.compile(
     r"^\s*(?:consumer\s+name|customer\s+name|account\s+holder(?:\s+name)?|account\s+name|holder\s+name|"
-    r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|name)\s*[:\-]\s*(.{2,80})$",
-    re.IGNORECASE,
-)
-_DOCUMENT_NUMBER_RE = re.compile(
-    r"^\s*(account|consumer|customer|document|bill)\s*"
-    r"(?:number|no\.?|#|id)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
+    r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|billed\s+to|issued\s+to|bill\s+to|sold\s+to|"
+    r"buyer|consumer|customer|name(?!\s+of\s+(?:father|mother|spouse|guardian)\b))"
+    r"\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
     re.IGNORECASE,
 )
 _INVOICE_CONTINUATION_DEFAULTS = {
@@ -92,19 +95,49 @@ _PERSON_IDENTITY_LABELS = {"aadhaar", "pan", "passport", "driving_licence"}
 _BANK_NAME_RE = re.compile(r"^\s*(?:bank\s+name|name\s+of\s+bank|bank)\s*[:\-]\s*(.{2,80})$", re.IGNORECASE)
 _HEADER_VALUE_PATTERNS = {
     "customer": re.compile(
-        r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s+name)?|buyer)\s*[:\-]\s*(.{2,100})$",
+        r"^\s*(?:bill\s*to|billed\s*to|sold\s*to|issued\s*to|customer(?:\s+name)?|"
+        r"consumer(?:\s+name)?|account\s+holder(?:\s+name)?|account\s+name|holder\s+name|buyer|"
+        r"name(?!\s+of\s+(?:father|mother|spouse|guardian)\b))"
+        r"\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
         re.IGNORECASE,
     ),
     "vendor": re.compile(
-        r"^\s*(?:vendor(?:\s+name)?|supplier(?:\s+name)?|seller)\s*[:\-]\s*(.{2,100})$",
+        r"^\s*(?:vendor(?:\s+name)?|supplier(?:\s+name)?|seller)\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
         re.IGNORECASE,
     ),
     "invoice_date": re.compile(
-        r"^\s*(?:invoice\s+date|date\s+of\s+invoice)\s*[:\-]?\s*(.{2,80})$",
+        r"^\s*(?:invoice\s+date|date\s+of\s+invoice|bill\s+date)\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,80})$",
         re.IGNORECASE,
     ),
     "statement_period": re.compile(
-        r"^\s*(?:statement\s+period|period)\s*[:\-]\s*(.{2,80})$",
+        r"^\s*(?:statement\s+period|period|billing\s+period)\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,80})$",
+        re.IGNORECASE,
+    ),
+}
+_DOCUMENT_HEADER_ID_PATTERNS = {
+    "invoice": re.compile(
+        r"\b(?:(?:tax\s+)?invoice|bill)\s*(?:number\b|no\b\.?|#)\s*(?:[:#\-]\s*|\s+)"
+        r"([A-Z0-9][A-Z0-9./\-]{2,})",
+        re.IGNORECASE,
+    ),
+    "account": re.compile(
+        r"\b(?:account|a\s*/\s*c)\s*(?:number\b|no\b\.?|id\b|#)\s*(?:[:#\-]\s*|\s+)"
+        r"([A-Z0-9][A-Z0-9./\-]{2,})",
+        re.IGNORECASE,
+    ),
+    "consumer": re.compile(
+        r"\bconsumer\s*(?:number\b|no\b\.?|id\b|#)\s*(?:[:#\-]\s*|\s+)"
+        r"([A-Z0-9][A-Z0-9./\-]{2,})",
+        re.IGNORECASE,
+    ),
+    "customer": re.compile(
+        r"\bcustomer\s*(?:number\b|no\b\.?|id\b|#)\s*(?:[:#\-]\s*|\s+)"
+        r"([A-Z0-9][A-Z0-9./\-]{2,})",
+        re.IGNORECASE,
+    ),
+    "document": re.compile(
+        r"\b(?:document|certificate|circular|report|receipt)\s*(?:number\b|no\b\.?|id\b|#)\s*"
+        r"(?:[:#\-]\s*|\s+)([A-Z0-9][A-Z0-9./\-]{2,})",
         re.IGNORECASE,
     ),
 }
@@ -171,6 +204,17 @@ def _distinct_identifiers(label, text):
                 identifier = re.sub(r"\s+", "", match.group(1)).upper()
                 if not any(fuzzy_equal(identifier, existing) for existing in values):
                     values.append(identifier)
+        if document_title(text) == "invoice":
+            for line in text.splitlines()[:8]:
+                match = re.match(
+                    r"^\s*no\b\.?\s*(?:[:#\-]\s*)?([A-Z0-9][A-Z0-9./\-]{2,})",
+                    line,
+                    re.IGNORECASE,
+                )
+                if match:
+                    identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                    if not any(fuzzy_equal(identifier, existing) for existing in values):
+                        values.append(identifier)
     return values
 
 
@@ -244,26 +288,103 @@ def _top_organization_name(text):
     named = _named_values(text)
     if named["bank_name"]:
         return named["bank_name"]
-    for line in [line.strip() for line in text.splitlines() if line.strip()][:4]:
-        if document_title(line) is not None or re.search(r"[:\d]", line):
-            continue
-        words = normalize_text(line).split()
+    lines = [line.strip() for line in text.splitlines() if line.strip()][:8]
+    for index, line in enumerate(lines):
         if (
-            2 <= len(words) <= 8
-            and (line.isupper() or line.istitle())
-            and not (_TABLE_TERMS & set(words))
+            document_title(line) is not None
+            or any(pattern.search(line) for pattern in _DOCUMENT_HEADER_ID_PATTERNS.values())
+            or any(pattern.match(line) for pattern in _HEADER_VALUE_PATTERNS.values())
         ):
-            return normalize_text(line)
+            continue
+        if index == 0 and line.isupper() and not re.search(r"[:\d]", line):
+            continue
+        candidate = re.split(r"\s+-\s+", line, maxsplit=1)[0]
+        candidate = re.split(r"\s+[A-Za-z][A-Za-z ]{1,24}:", candidate, maxsplit=1)[0]
+        candidate = re.split(r",", candidate, maxsplit=1)[0].strip()
+        candidate = re.split(r"\s{2,}", candidate, maxsplit=1)[0].strip()
+        if re.search(r"[:\d]", candidate):
+            continue
+        styled_candidate = re.sub(r"(?<=-)[a-z]+", "", candidate)
+        words = re.findall(r"[A-Za-z]+", styled_candidate)
+        if (
+            2 <= len(words) <= 10
+            and all(
+                word.isupper() or word[0].isupper()
+                or word.lower() in _TITLE_CONNECTORS
+                for word in words
+            )
+            and not (_TABLE_TERMS & {word.lower() for word in words})
+        ):
+            return normalize_text(candidate)
     return None
 
 
 def _document_number_values(text):
-    return {
-        re.sub(r"\s+", "", match.group(2)).upper()
-        for line in text.splitlines()
-        for match in [_DOCUMENT_NUMBER_RE.match(line)]
-        if match
-    }
+    values = {}
+    for line in [line for line in text.splitlines() if line.strip()][:12]:
+        for field, pattern in _DOCUMENT_HEADER_ID_PATTERNS.items():
+            match = pattern.search(line)
+            if match:
+                values.setdefault(field, set()).add(re.sub(r"\s+", "", match.group(1)).upper())
+    return values
+
+
+def _party_value(text):
+    return _header_values(text).get("customer") or _named_values(text)["name"]
+
+
+def _has_header_block(text, label):
+    lines = [line for line in text.splitlines() if line.strip()][:12]
+    header_text = "\n".join(lines)
+    has_number = bool(
+        _document_number_values(header_text)
+        or _distinct_identifiers(label, header_text)
+    )
+    has_date = any(
+        re.match(
+            r"^\s*(?:(?:invoice|bill|issue|value|effective|billing|statement)\s+)?"
+            r"(?:date|period|effective\s+from)\s*(?::\s*|[-\u2013\u2014]\s*|\s+)\S",
+            line,
+            re.IGNORECASE,
+        )
+        for line in lines
+    )
+    has_party = bool(_party_value(header_text))
+    has_organization = bool(_top_organization_name(header_text))
+    return sum((has_number, has_date, has_party, has_organization)) >= 2
+
+
+def _title_header_identity_conflict(anchor_text, current_text, label):
+    if not _has_header_block(current_text, label):
+        return False
+
+    anchor_numbers = _document_number_values(anchor_text)
+    current_numbers = _document_number_values(current_text)
+    for field in anchor_numbers.keys() & current_numbers.keys():
+        if not anchor_numbers[field] & current_numbers[field]:
+            return True
+
+    anchor_identifiers = _distinct_identifiers(label, anchor_text)
+    current_identifiers = _distinct_identifiers(label, current_text)
+    if anchor_identifiers and current_identifiers:
+        same_identifier = any(
+            fuzzy_equal(first, second) if label == "invoice" else first == second
+            for first in anchor_identifiers
+            for second in current_identifiers
+        )
+        if not same_identifier:
+            return True
+
+    anchor_party, current_party = _party_value(anchor_text), _party_value(current_text)
+    if anchor_party and current_party and anchor_party != current_party:
+        return True
+
+    anchor_organization = _top_organization_name(anchor_text)
+    current_organization = _top_organization_name(current_text)
+    return bool(
+        anchor_organization and current_organization
+        and anchor_organization != current_organization
+    )
 
 
 def _unknown_title_heading(text):
@@ -282,28 +403,27 @@ def _unknown_title_conflict(group, current):
     ):
         return False
 
-    group_texts = [_text(page) for page in group]
+    anchor_text = _text(group[0])
     current_name = _named_values(current_text)["name"]
-    group_names = {
-        name for name in (_named_values(text)["name"] for text in group_texts) if name
-    }
-    if current_name and group_names and current_name not in group_names:
+    anchor_name = _named_values(anchor_text)["name"]
+    if current_name and anchor_name and current_name != anchor_name:
         return True
 
     current_organization = _top_organization_name(current_text)
-    group_organizations = {
-        name for name in (_top_organization_name(text) for text in group_texts) if name
-    }
+    anchor_organization = _top_organization_name(anchor_text)
     if (
         current_organization
-        and group_organizations
-        and current_organization not in group_organizations
+        and anchor_organization
+        and current_organization != anchor_organization
     ):
         return True
 
     current_numbers = _document_number_values(current_text)
-    group_numbers = set().union(*(_document_number_values(text) for text in group_texts))
-    return bool(current_numbers and group_numbers and current_numbers - group_numbers)
+    anchor_numbers = _document_number_values(anchor_text)
+    return any(
+        not current_numbers[field] & anchor_numbers[field]
+        for field in current_numbers.keys() & anchor_numbers.keys()
+    )
 
 
 def _identity_conflict(label, text_a, text_b):
@@ -330,12 +450,14 @@ def _header_values(text):
             match = pattern.match(line)
             if match:
                 value = normalize_text(match.group(1))
-                if value:
+                if value and field not in values:
                     values[field] = value
     return values
 
 
 def _title_like_top_line(text):
+    if document_title(text) is not None:
+        return True
     lines = [line.strip() for line in text.splitlines() if line.strip()][:2]
     for line in lines:
         words = normalize_text(line).split()
@@ -345,6 +467,7 @@ def _title_like_top_line(text):
             and (line.isupper() or line.istitle())
             and any(word in _TITLE_HEADING_WORDS for word in words)
             and not (_TITLE_CONNECTORS & set(words))
+            and not (_TABLE_TERMS & set(words))
         ):
             return True
     return False
@@ -742,6 +865,10 @@ def _continues(previous, current, invoice_settings=None, group=None):
     ):
         return False
     if unknown_title_conflict:
+        return False
+    if title == label and _title_header_identity_conflict(
+        _text(anchor), page_texts[-1], label
+    ):
         return False
     if _high_confidence_new_document(label, current, page_texts[-1]):
         return False
