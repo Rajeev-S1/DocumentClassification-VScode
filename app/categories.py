@@ -12,24 +12,32 @@ LABELS = [l for group in CATEGORY_GROUPS.values() for l in group]
 SYSTEM_LABELS = ["BLANK_PAGE", "UNKNOWN", "ERROR"]
 
 DOCUMENT_TITLES = {
-    "invoice": ("tax invoice", "invoice"),
+    "invoice": ("tax invoice", "commercial invoice", "pro forma invoice", "proforma invoice", "invoice"),
     "credit_note": ("credit note", "credit memo"),
     "debit_note": ("debit note", "debit memo"),
-    "receipt": ("payment receipt", "money receipt", "cash receipt", "receipt"),
+    "receipt": ("payment receipt", "money receipt", "cash receipt", "receipt voucher", "receipt"),
     "purchase_order": ("purchase order",),
     "quotation": ("quotation",),
-    "vendor_agreement": ("vendor agreement", "supplier agreement", "agreement", "contract"),
-    "aadhaar": ("aadhaar", "aadhar"),
-    "pan": ("permanent account number", "pan card", "pan"),
+    "vendor_agreement": (
+        "vendor agreement", "supplier agreement", "vendor contract", "supplier contract",
+        "service agreement", "agreement", "contract",
+    ),
+    "aadhaar": ("aadhaar card", "aadhar card", "aadhaar", "aadhar"),
+    "pan": ("permanent account number card", "permanent account number", "pan card", "pan"),
     "passport": ("passport",),
-    "driving_licence": ("driving licence", "driving license"),
-    "bank_statement": ("bank statement", "statement of account", "account statement", "mini statement"),
+    "driving_licence": ("driving licence card", "driving license card", "driving licence", "driving license"),
+    "bank_statement": (
+        "bank account statement", "bank statement", "statement of account",
+        "account statement", "mini statement",
+    ),
     "cancelled_cheque": ("cancelled cheque", "canceled cheque", "cheque"),
     "delivery_challan": ("delivery challan", "delivery note"),
     "eway_bill": ("e way bill", "eway bill", "ewaybill"),
     "lorry_receipt": ("lorry receipt", "consignment note"),
-    "address_proof": ("address proof", "proof of address"),
-    "payment_proof": ("payment proof", "payment confirmation"),
+    "address_proof": ("address proof", "proof of address", "residence certificate"),
+    "payment_proof": (
+        "payment confirmation advice", "payment advice", "payment proof", "payment confirmation",
+    ),
     "declaration": ("declaration", "affidavit"),
 }
 

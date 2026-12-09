@@ -33,6 +33,57 @@ def strip_ignored(norm_text, patterns):
     return re.sub(r"\s+", " ", norm_text).strip()
 
 
+_TITLE_FIELD_SUFFIXES = {
+    "date", "number", "no", "amount", "id", "reference", "expiry", "validity",
+}
+_TITLE_TRAILING_TAGS = {
+    "advice", "card", "certificate", "copy", "document", "original", "residence", "specimen",
+}
+_GENERIC_DOCUMENT_TITLE_TERMS = {
+    "certificate", "checklist", "form", "letter", "log", "memo", "minutes",
+    "notice", "record", "report", "schedule", "statement", "summary",
+}
+
+
+def _title_line_match(line, normalized, phrase, match):
+    if ":" in line or re.search(r"\d", line):
+        return False
+    following = normalized[match.end():].strip().split()
+    if following and following[0] in _TITLE_FIELD_SUFFIXES:
+        return False
+    if match.end() == len(normalized):
+        prefix = line[:match.start()]
+        prefix_words = re.findall(r"[A-Za-z]+", prefix)
+        return (
+            len(prefix_words) <= 4
+            and all(word.istitle() or word.isupper() for word in prefix_words)
+            and not {
+                "a", "an", "and", "are", "by", "for", "from", "is", "of",
+                "on", "the", "to", "was", "were", "with",
+            }.intersection(word.lower() for word in prefix_words)
+        )
+    return (
+        match.start() == 0
+        and (line.strip().isupper() or line.strip().istitle())
+        and len(normalized.split()) <= 8
+        and set(following) <= _TITLE_TRAILING_TAGS
+    )
+
+
+def _generic_document_title(lines):
+    for line in lines:
+        raw = line.strip()
+        words = re.findall(r"[A-Za-z]+", raw)
+        if (
+            2 <= len(words) <= 8
+            and not re.search(r"[:\d]", raw)
+            and any(word.lower() in _GENERIC_DOCUMENT_TITLE_TERMS for word in words)
+            and all(word.isupper() or word[0].isupper() for word in words)
+        ):
+            return "others"
+    return None
+
+
 def document_title(raw_text):
     """Find the earliest supported document title in the first eight OCR lines."""
     lines = str(raw_text).splitlines()[:8]
@@ -56,9 +107,9 @@ def document_title(raw_text):
                     r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, phrase.split())) + r"(?![a-z0-9])",
                     normalized,
                 )
-                if match:
+                if match and _title_line_match(line, normalized, phrase, match):
                     candidates.append((match.start(), -len(phrase), label))
-                elif len(phrase.replace(" ", "")) >= 5 and compact_normalized.endswith(phrase.replace(" ", "")):
+                elif not match and len(phrase.replace(" ", "")) >= 5 and compact_normalized.endswith(phrase.replace(" ", "")):
                     candidates.append((len(normalized) - len(phrase), -len(phrase), label))
         po_title = re.search(r"(?<![A-Z0-9])PO\s*#", line, re.IGNORECASE)
         if po_title:
@@ -83,6 +134,7 @@ def document_title(raw_text):
                     (
                         index for index in range(previous_index + 1, len(lines))
                         if re.search(word_pattern, normalize_text(lines[index]))
+                        and normalize_text(lines[index]).endswith(word)
                     ),
                     None,
                 )
@@ -106,7 +158,7 @@ def document_title(raw_text):
             candidates.append((line_indexes[0], -len(phrase), label))
     if candidates:
         return min(candidates)[2]
-    return None
+    return _generic_document_title(lines)
 
 
 def kw_match(norm_text, compact_text, phrase):
@@ -477,6 +529,9 @@ def decide(
     if text_scores:
         text_label = max(text_scores, key=text_scores.get)
         text_score = text_scores[text_label]
+        if title_label == "others" and text_label == "others":
+            status = "HIGH EVIDENCE" if text_score >= t["high"] else "MEDIUM EVIDENCE" if text_score >= t["medium"] else "LOW EVIDENCE"
+            return "others", text_score, status, "document title is outside the supported types"
         if (
             title_label == text_label and text_score >= 0.90
         ) or (

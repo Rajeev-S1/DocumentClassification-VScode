@@ -26,7 +26,6 @@ DEFAULT_CONFIG = {
     "invoice_continuation": {
         "minimum_header_terms": 2,
         "minimum_header_similarity": 0.5,
-        "minimum_missing_id_signals": 2,
         "table_edge_margin": 0.08,
         "table_width_tolerance": 0.06,
         "column_alignment_tolerance": 0.05,

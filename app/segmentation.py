@@ -9,6 +9,7 @@ from page_stream_segmentation import (
     fuzzy_equal,
     has_grand_total,
 )
+from .categories import DOCUMENT_TITLES
 from .engine import document_title, normalize_text
 
 
@@ -33,7 +34,7 @@ _IDENTIFIER_PATTERNS = {
     "vendor_agreement": (r"\b(?:agreement|contract)\s*(?:reference|number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",),
     "aadhaar": (r"\b(?:aadhaar|aadhar)\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([0-9][0-9 ]{8,14}[0-9])",),
     "pan": (r"\b(?:permanent account number|pan(?: card)?(?: number| no\.?)?)\s*[:#\-]?\s*([A-Z]{5}[0-9]{4}[A-Z])",),
-    "passport": (r"\bpassport\s*(?:number|no\.?|#)?\s*[:#\-]?\s*([A-Z][A-Z0-9]{6,9})",),
+    "passport": (r"\bpassport\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z][A-Z0-9]{6,9})",),
     "driving_licence": (r"\b(?:driving )?licen[cs]e\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{4,})",),
     "bank_statement": (r"\baccount\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{3,})",),
     "cancelled_cheque": (r"\bcheque\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9\-]{2,})",),
@@ -58,7 +59,7 @@ _INVOICE_COMPLETION_RE = re.compile(
     re.IGNORECASE,
 )
 _INVOICE_LABELLED_ID_RE = (
-    r"\binvoice\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
+    r"invoice\s*(?:number|no\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
 )
 _CUSTOMER_LABEL_RE = re.compile(
     r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
@@ -72,7 +73,6 @@ _NAME_RE = re.compile(
 _INVOICE_CONTINUATION_DEFAULTS = {
     "minimum_header_terms": 2,
     "minimum_header_similarity": 0.5,
-    "minimum_missing_id_signals": 2,
     "table_edge_margin": 0.08,
     "table_width_tolerance": 0.06,
     "column_alignment_tolerance": 0.05,
@@ -85,6 +85,33 @@ _MIXED_DOCUMENT_DEFAULTS = {
 }
 _PERSON_IDENTITY_LABELS = {"aadhaar", "pan", "passport", "driving_licence"}
 _BANK_NAME_RE = re.compile(r"^\s*(?:bank\s+name|name\s+of\s+bank|bank)\s*[:\-]\s*(.{2,80})$", re.IGNORECASE)
+_HEADER_VALUE_PATTERNS = {
+    "customer": re.compile(
+        r"^\s*(?:bill\s*to|sold\s*to|customer(?:\s+name)?|buyer)\s*[:\-]\s*(.{2,100})$",
+        re.IGNORECASE,
+    ),
+    "vendor": re.compile(
+        r"^\s*(?:vendor(?:\s+name)?|supplier(?:\s+name)?|seller)\s*[:\-]\s*(.{2,100})$",
+        re.IGNORECASE,
+    ),
+    "invoice_date": re.compile(
+        r"^\s*(?:invoice\s+date|date\s+of\s+invoice)\s*[:\-]?\s*(.{2,80})$",
+        re.IGNORECASE,
+    ),
+    "statement_period": re.compile(
+        r"^\s*(?:statement\s+period|period)\s*[:\-]\s*(.{2,80})$",
+        re.IGNORECASE,
+    ),
+}
+_TITLE_HEADING_WORDS = {
+    word
+    for phrases in DOCUMENT_TITLES.values()
+    for phrase in phrases
+    for word in normalize_text(phrase).split()
+}
+_TITLE_CONNECTORS = {
+    "a", "and", "by", "for", "from", "in", "of", "on", "the", "to", "with",
+}
 
 
 def _text(page):
@@ -129,6 +156,15 @@ def _distinct_identifiers(label, text):
                     fuzzy_equal(identifier, existing) if label == "invoice" else identifier == existing
                     for existing in values
                 ):
+                    values.append(identifier)
+    if label == "invoice":
+        for pattern in patterns:
+            for match in re.finditer(pattern, text, re.IGNORECASE):
+                context = text[max(0, match.start() - 40):match.end()]
+                if re.search(r"\b(?:original|against)\s+invoice\b", context, re.IGNORECASE):
+                    continue
+                identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                if not any(fuzzy_equal(identifier, existing) for existing in values):
                     values.append(identifier)
     return values
 
@@ -203,11 +239,55 @@ def _identity_conflict(label, text_a, text_b):
     identity_a, identity_b = _named_values(text_a), _named_values(text_b)
     if identity_a["name"] and identity_b["name"] and identity_a["name"] != identity_b["name"]:
         return True
-    return (
+    if (
         label == "bank_statement"
         and identity_a["bank_name"] and identity_b["bank_name"]
         and identity_a["bank_name"] != identity_b["bank_name"]
+    ):
+        return True
+    headers_a, headers_b = _header_values(text_a), _header_values(text_b)
+    return any(
+        headers_a[key] != headers_b[key]
+        for key in headers_a.keys() & headers_b.keys()
     )
+
+
+def _header_values(text):
+    values = {}
+    for line in text.splitlines():
+        for field, pattern in _HEADER_VALUE_PATTERNS.items():
+            match = pattern.match(line)
+            if match:
+                value = normalize_text(match.group(1))
+                if value:
+                    values[field] = value
+    return values
+
+
+def _title_like_top_line(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()][:2]
+    for line in lines:
+        words = normalize_text(line).split()
+        if (
+            2 <= len(words) <= 8
+            and not re.search(r"[:\d]", line)
+            and (line.isupper() or line.istitle())
+            and any(word in _TITLE_HEADING_WORDS for word in words)
+            and not (_TITLE_CONNECTORS & set(words))
+        ):
+            return True
+    return False
+
+
+def _high_confidence_new_document(group_label, current, text):
+    label = current.get("label")
+    if (
+        label == group_label
+        or label in ("BLANK_PAGE", "UNKNOWN", "ERROR")
+        or current.get("status") != "HIGH EVIDENCE"
+    ):
+        return False
+    return _title_like_top_line(text) or bool(_distinct_identifiers(label, text))
 
 
 def _aadhaar_back_side(text):
@@ -384,10 +464,7 @@ def _invoice_continues(previous, current, text_a, text_b, settings=None):
         column_match,
     ))
     independent_continuation_evidence = sequential_pages or continued or same_customer
-    return (
-        support_signals >= settings["minimum_missing_id_signals"]
-        and independent_continuation_evidence
-    )
+    return support_signals >= 2 and independent_continuation_evidence
 
 
 def _has_explicit_continuation(label, text_a, text_b, previous=None, current=None, settings=None):
@@ -417,10 +494,6 @@ def _has_explicit_continuation(label, text_a, text_b, previous=None, current=Non
 
 def _table_header_terms(text):
     return {word.lower() for word in _TABLE_WORD_RE.findall(text)} & _TABLE_TERMS
-
-
-def _has_any_document_heading(text):
-    return document_title(text) is not None
 
 
 def _page_number_continues(text_a, text_b):
@@ -542,59 +615,69 @@ def _previous_document_complete(label, text):
 
 
 def inherit_continuation_types(results, invoice_settings=None):
-    """Inherit the prior type only for weak pages with continuation evidence."""
-    for index in range(1, len(results)):
-        previous, current = results[index - 1], results[index]
-        if current.get("mixed_document_conflict"):
-            continue
-        if previous.get("label") in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
-            continue
-        if current.get("label") in ("BLANK_PAGE", "ERROR"):
-            continue
-
-        text_a, text_b = _text(previous), _text(current)
-        if not text_b.strip() or _has_any_document_heading(text_b):
-            continue
-        if max((current.get("ocr_scores") or {}).values(), default=0.0) >= 0.70:
-            continue
-
-        label = previous["label"]
-        if _identity_conflict(label, text_a, text_b):
-            continue
-        id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
-        if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
-            continue
-        if not _has_explicit_continuation(
-            label, text_a, text_b, previous, current, invoice_settings
-        ):
-            continue
-
-        current["label"] = label
-        current["continuation_inherited"] = True
+    """Inherit the first page's type while the current group has no boundary conflict."""
+    if not results:
+        return results
+    group = [results[0]]
+    for current in results[1:]:
+        if _continues(group[-1], current, invoice_settings, group=group):
+            original_label = current.get("label")
+            label = group[0].get("label")
+            if original_label != label:
+                current["continuation_inherited"] = True
+            current["continuation_review"] = (
+                original_label == "UNKNOWN" or _readable_character_count(current) < 10
+            )
+            current["label"] = label
+            group.append(current)
+        else:
+            group = [current]
     return results
 
 
-def _continues(previous, current, invoice_settings=None):
-    label = previous.get("label")
-    if label != current.get("label") or label in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
+def _readable_character_count(page):
+    text = page.get("ocr_chars")
+    if isinstance(text, int):
+        return text
+    return len(re.sub(r"[^A-Za-z0-9]", "", _text(page)))
+
+
+def _continues(previous, current, invoice_settings=None, group=None):
+    pages = list(group or [previous])
+    anchor = pages[0]
+    label = anchor.get("label")
+    if label in ("BLANK_PAGE", "UNKNOWN", "ERROR"):
         return False
-    if previous.get("status") == "ERROR" or current.get("status") == "ERROR":
+    if current.get("label") in ("BLANK_PAGE", "ERROR") or current.get("mixed_document_conflict"):
         return False
 
-    text_a, text_b = _text(previous), _text(current)
-    if not text_a.strip() or not text_b.strip():
+    page_texts = [_text(page) for page in pages] + [_text(current)]
+    if any(not text.strip() for text in page_texts):
+        return False
+    if any(
+        page.get("label") in ("BLANK_PAGE", "ERROR") or page.get("status") == "ERROR"
+        for page in pages + [current]
+    ):
+        return False
+    title = document_title(page_texts[-1])
+    if title is not None and title != label:
+        return False
+    if _high_confidence_new_document(label, current, page_texts[-1]):
         return False
 
-    if _identity_conflict(label, text_a, text_b):
-        return False
-    id_a, id_b = _identifier(label, text_a), _identifier(label, text_b)
-    if id_a and id_b and not (fuzzy_equal(id_a, id_b) if label == "invoice" else id_a == id_b):
-        return False
-    if _previous_document_complete(label, text_a):
-        return False
-    return _has_explicit_continuation(
-        label, text_a, text_b, previous, current, invoice_settings
-    )
+    for index, text_a in enumerate(page_texts):
+        if any(_identity_conflict(label, text_a, text_b) for text_b in page_texts[index + 1:]):
+            return False
+    identifiers = []
+    for text in page_texts:
+        for identifier in _distinct_identifiers(label, text):
+            if any(
+                fuzzy_equal(identifier, existing) if label == "invoice" else identifier == existing
+                for existing in identifiers
+            ):
+                continue
+            identifiers.append(identifier)
+    return len(identifiers) <= 1
 
 
 def segment_pages(results, invoice_settings=None):
@@ -603,9 +686,8 @@ def segment_pages(results, invoice_settings=None):
         return []
     groups = [[0]]
     for index in range(1, len(results)):
-        if results[index].get("continuation_inherited") and results[index - 1].get("label") == results[index].get("label"):
-            groups[-1].append(index)
-        elif _continues(results[index - 1], results[index], invoice_settings):
+        current_group = [results[group_index] for group_index in groups[-1]]
+        if _continues(results[index - 1], results[index], invoice_settings, group=current_group):
             groups[-1].append(index)
         else:
             groups.append([index])

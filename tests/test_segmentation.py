@@ -3,11 +3,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pymupdf
+from PIL import Image
 
+from app.categories import DOCUMENT_TITLES, LABELS
 from app.config import DEFAULT_CONFIG
-from app import pdf_output
+from app import engine, pdf_output
 from app.segmentation import (
     inherit_continuation_types,
     mark_mixed_document_pages,
@@ -148,6 +151,216 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0], [1], [2]])
 
+    def test_two_different_invoices_back_to_back_split(self):
+        results = [
+            page("invoice", "Tax Invoice\nInvoice Number: INV-10001\nBill To: Acme"),
+            page("invoice", "Tax Invoice\nInvoice Number: INV-10002\nBill To: Acme"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_invoice_followed_by_purchase_order_splits(self):
+        results = [
+            page("invoice", "Tax Invoice\nInvoice Number: INV-10001"),
+            page("purchase_order", "Purchase Order\nPO Number: PO-20001"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_two_aadhaar_cards_of_different_people_split(self):
+        results = [
+            page("aadhaar", "Aadhaar Number: 1234 5678 9012\nName: Jane Doe"),
+            page("aadhaar", "Aadhaar Number: 4321 8765 1098\nName: John Doe"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_blank_page_between_documents_stays_separate(self):
+        results = [
+            page("invoice", "Invoice Number: INV-10001"),
+            page("BLANK_PAGE", "", status="BLANK RULE"),
+            page("invoice", "Invoice Number: INV-10002"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1], [2]])
+
+    def test_high_scoring_reference_page_inherits_first_page_type(self):
+        results = [
+            page("credit_note", "Credit Note\nCredit Note Number: CN-1001\nVendor: Acme"),
+            page("invoice", "Against Invoice No: INV-10001\nVendor: Acme"),
+        ]
+        results[1]["ocr_scores"] = {"invoice": 0.99}
+
+        inherit_continuation_types(results)
+
+        self.assertEqual([result["label"] for result in results], ["credit_note", "credit_note"])
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_body_mentions_of_document_types_are_not_headings(self):
+        text = (
+            "Please review the invoice, cheque, and licence details below.\n"
+            "Item Description Quantity Amount"
+        )
+        address_text = (
+            "Address D/O Ramesh Verma, Flat 204\n"
+            "This is proof of identity, not of citizenship."
+        )
+
+        self.assertIsNone(engine.document_title(text))
+        self.assertIsNone(engine.document_title(address_text))
+
+    def test_supported_title_with_descriptor_remains_supported(self):
+        self.assertEqual(
+            engine.document_title("ADDRESS PROOF - RESIDENCE CERTIFICATE"),
+            "address_proof",
+        )
+
+    def test_passport_details_text_is_not_a_different_passport_number(self):
+        results = [
+            page("passport", "PASSPORT (SPECIMEN)\nPassport No: Z0000000\nSurname: Verma"),
+            page("passport", "Old Passport details: None\nAddress: Sample Residency"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_first_page_title_for_each_supported_type_splits_from_prior_document(self):
+        titles = {label: phrases[0] for label, phrases in DOCUMENT_TITLES.items()}
+        titles["others"] = "Equipment Maintenance Report"
+        for label in LABELS:
+            title = titles[label]
+            previous_label = "credit_note" if label == "invoice" else "invoice"
+            previous_text = (
+                "Credit Note\nCredit Note No: CN-1001"
+                if previous_label == "credit_note"
+                else "Tax Invoice\nInvoice No: INV-1001"
+            )
+            current_text = f"{title.upper()} (SPECIMEN)"
+            with self.subTest(label=label):
+                self.assertEqual(engine.document_title(current_text), label)
+                self.assertEqual(
+                    segment_pages([
+                        page(previous_label, previous_text),
+                        page(label, current_text),
+                    ]),
+                    [[0], [1]],
+                )
+
+    def test_high_evidence_different_type_with_own_id_starts_new_document(self):
+        results = [
+            page("invoice", "Tax Invoice\nInvoice No: INV-1001"),
+            page("pan", "PAN: ABCDE1234F\nName: Alice Person"),
+        ]
+
+        self.assertEqual(engine.document_title(results[1]["ocr_text"]), None)
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_high_evidence_different_type_with_title_like_top_line_splits(self):
+        results = [
+            page("invoice", "Tax Invoice\nInvoice No: INV-1001"),
+            page("payment_proof", "PAYMENT AUTHORIZATION ADVICE\nPayer: Acme"),
+        ]
+
+        self.assertIsNone(engine.document_title(results[1]["ocr_text"]))
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_high_evidence_type_mismatch_without_title_or_id_does_not_split(self):
+        results = [
+            page("receipt", "Receipt\nReceipt No: RC-1001\nReceived from: Acme"),
+            page(
+                "cancelled_cheque",
+                "Mode: NEFT and cheque\nCashier signature",
+                status="HIGH EVIDENCE",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_page_three_conflict_is_checked_against_page_one(self):
+        results = [
+            page("invoice", "Invoice Number: INV-10001\nBill To: Acme"),
+            page("invoice", "Bill To: Acme\nDescription Quantity Amount"),
+            page("invoice", "Invoice Number: INV-20001\nBill To: Acme"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1], [2]])
+
+    def test_repeated_invoice_title_splits_on_changed_customer_vendor_or_date(self):
+        first = "Tax Invoice\nCustomer: Acme\nVendor: Seller Ltd\nInvoice Date: 01 Jan 2026"
+        examples = [
+            first.replace("Customer: Acme", "Customer: Northwind"),
+            first.replace("Vendor: Seller Ltd", "Vendor: Other Seller"),
+            first.replace("Invoice Date: 01 Jan 2026", "Invoice Date: 02 Jan 2026"),
+        ]
+        for second in examples:
+            with self.subTest(second=second):
+                results = [page("invoice", first), page("invoice", second)]
+                self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_untitled_page_splits_on_changed_customer_account_or_document_number(self):
+        examples = [
+            [
+                page("invoice", "Invoice Number: INV-10001\nBill To: Acme"),
+                page("invoice", "Bill To: Northwind"),
+            ],
+            [
+                page("bank_statement", "Account Number: AC-10001\nAccount Holder: Jane Doe"),
+                page("bank_statement", "Account Number: AC-20001\nAccount Holder: Jane Doe"),
+            ],
+            [
+                page("invoice", "Invoice Number: INV-10001"),
+                page("invoice", "Invoice Number: INV-20001"),
+            ],
+        ]
+        for results in examples:
+            with self.subTest(pages=[result["ocr_text"] for result in results]):
+                self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_totals_and_closing_balance_do_not_split_signoff_pages(self):
+        examples = [
+            [
+                page("invoice", "Invoice Number: INV-10001\nGrand Total: 100"),
+                page("invoice", "Authorized Signatory\nTerms and Conditions"),
+            ],
+            [
+                page("bank_statement", "Bank Statement\nAccount Number: AC-10001\nClosing Balance: 100"),
+                page("bank_statement", "Authorized Signatory\nTerms and Conditions"),
+            ],
+        ]
+        for results in examples:
+            with self.subTest(pages=[result["ocr_text"] for result in results]):
+                self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_unknown_title_outside_supported_types_is_classified_as_others(self):
+        text = "EQUIPMENT MAINTENANCE REPORT\nReport No: MR-2026-118\nSite: Example"
+        with (
+            patch("app.engine.run_ocr", return_value=(text, [])),
+            patch("app.engine.ink_ratio", return_value=0.2),
+            patch.object(engine.IMAGE, "state", "unavailable"),
+        ):
+            result = engine.classify_page(Image.new("RGB", (100, 100), "white"), DEFAULT_CONFIG)
+
+        self.assertEqual(result["label"], "others")
+
+    def test_inherited_unknown_or_low_text_page_sets_review_flag(self):
+        examples = [
+            [
+                page("invoice", "Invoice Number: INV-10001"),
+                page("UNKNOWN", "Continuation page with readable text", status="LOW EVIDENCE"),
+            ],
+            [
+                page("invoice", "Invoice Number: INV-10001"),
+                page("invoice", "x"),
+            ],
+        ]
+        for results in examples:
+            with self.subTest(current=results[1]["ocr_text"]):
+                inherit_continuation_types(results)
+                groups = segment_pages(results)
+                docs = pdf_output.build_documents(results, [], groups=groups)
+
+                self.assertEqual(groups, [[0, 1]])
+                self.assertTrue(docs[0]["needs_review"])
+
     def test_pages_9_and_10_with_different_invoice_numbers_split(self):
         results = [
             page("invoice", "Invoice\nInvoice No: INV-9001\nGrand Total 100"),
@@ -180,7 +393,7 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0, 1]])
 
-    def test_aadhaar_front_and_back_merge_but_following_front_starts_separately(self):
+    def test_aadhaar_front_and_back_continue_until_different_person(self):
         results = [
             page("aadhaar", "Aadhaar Number: 1234 5678 9012\nName: Jane Doe"),
             page("aadhaar", "Name: Jane Doe\nAddress: 10 Main Road\nVID: 1234 5678 9012"),
@@ -188,7 +401,7 @@ class SegmentPagesTests(unittest.TestCase):
             page("aadhaar", "Aadhaar Number: 4321 8765 1098\nName: John Doe"),
         ]
 
-        self.assertEqual(segment_pages(results), [[0, 1], [2], [3]])
+        self.assertEqual(segment_pages(results), [[0, 1, 2], [3]])
 
     def test_bank_statement_accounts_26_to_28_split_by_number_and_identity(self):
         results = [
@@ -207,13 +420,28 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0], [1]])
 
-    def test_pages_without_identifier_or_continuation_proof_split(self):
+    def test_repeated_statement_heading_without_conflicting_identity_continues(self):
         results = [
             page("bank_statement", "Bank Statement\nTransaction Date Amount"),
             page("bank_statement", "Statement of Account\nTransaction Date Amount"),
         ]
 
-        self.assertEqual(segment_pages(results), [[0], [1]])
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_repeated_statement_heading_with_different_account_or_period_splits(self):
+        examples = [
+            [
+                page("bank_statement", "Bank Statement\nAccount Number: 12345678\nStatement Period: Jan 2026"),
+                page("bank_statement", "Bank Statement\nAccount Number: 87654321\nStatement Period: Jan 2026"),
+            ],
+            [
+                page("bank_statement", "Bank Statement\nAccount Number: 12345678\nStatement Period: Jan 2026"),
+                page("bank_statement", "Bank Statement\nAccount Number: 12345678\nStatement Period: Feb 2026"),
+            ],
+        ]
+        for results in examples:
+            with self.subTest(pages=[result["ocr_text"] for result in results]):
+                self.assertEqual(segment_pages(results), [[0], [1]])
 
     def test_gemini_invoice_body_continuation_marker_merges_final_page(self):
         results = [
@@ -390,13 +618,13 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0, 1]])
 
-    def test_invoice_number_missing_without_independent_evidence_splits(self):
+    def test_invoice_number_missing_without_explicit_evidence_continues(self):
         results = [
             page("invoice", "Invoice Number: INV-33001\nDescription Quantity Unit Price Amount"),
             page("invoice", "Description Quantity Unit Price Amount\nGadget 3 4 12"),
         ]
 
-        self.assertEqual(segment_pages(results), [[0], [1]])
+        self.assertEqual(segment_pages(results), [[0, 1]])
 
     def test_customer_mismatch_splits_even_when_invoice_number_matches(self):
         results = [
@@ -416,7 +644,7 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0], [1]])
 
-    def test_error_or_missing_table_information_does_not_merge(self):
+    def test_error_page_splits_but_untitled_low_information_page_continues(self):
         error_results = [
             page("invoice", "Invoice Number: INV-35001\nPage 1 of 2"),
             page("invoice", "Invoice Number: INV-35001\nPage 2 of 2", status="ERROR"),
@@ -427,9 +655,9 @@ class SegmentPagesTests(unittest.TestCase):
         ]
 
         self.assertEqual(segment_pages(error_results), [[0], [1]])
-        self.assertEqual(segment_pages(missing_information), [[0], [1]])
+        self.assertEqual(segment_pages(missing_information), [[0, 1]])
 
-    def test_missing_invoice_id_signal_threshold_is_configurable(self):
+    def test_invoice_continuation_ignores_legacy_missing_id_threshold(self):
         results = [
             page("invoice", "Invoice Number: INV-37001\nBill To: Acme Tools\nPage 1 of 2\n"
                  "Description Quantity Unit Price Amount"),
@@ -440,7 +668,7 @@ class SegmentPagesTests(unittest.TestCase):
         self.assertEqual(segment_pages(results), [[0, 1]])
         self.assertEqual(
             segment_pages(results, {"minimum_missing_id_signals": 4}),
-            [[0], [1]],
+            [[0, 1]],
         )
 
     def test_optional_structural_table_geometry_supports_continuation(self):
@@ -461,13 +689,13 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0, 1]])
 
-    def test_new_document_heading_without_identifier_is_not_merged(self):
+    def test_repeated_invoice_heading_without_new_number_continues(self):
         results = [
             page("invoice", "Tax Invoice\nDescription Quantity Unit Price Amount\nWidget 2 5 10"),
             page("invoice", "Tax Invoice\nDescription Quantity Unit Price Amount\nGadget 3 4 12"),
         ]
 
-        self.assertEqual(segment_pages(results), [[0], [1]])
+        self.assertEqual(segment_pages(results), [[0, 1]])
 
     def test_supported_types_use_document_specific_identifiers(self):
         examples = [
@@ -504,7 +732,7 @@ class SegmentPagesTests(unittest.TestCase):
             page("invoice", "Invoice Number: INV-10001\nPage 2 of 2"),
             page("invoice", "Tax Invoice\nInvoice Number: INV-10002\nGrand Total 200"),
             page("invoice", "Tax Invoice\nInvoice Number: INV-10003\nGrand Total 300"),
-            page("purchase_order", "Purchase Order Number: PO-3001"),
+            page("purchase_order", "Purchase Order\nPurchase Order Number: PO-3001"),
         ]
         groups = segment_pages(results)
         self.assertEqual(groups, [[0, 1], [2], [3], [4]])

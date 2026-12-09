@@ -104,7 +104,12 @@ def build_documents(results, files, include_text=True, groups=None):
             "document_no": n, "document_type": label, "document_name": DISPLAY.get(label, label),
             "pages": pages, "page_range": _page_range(pages), "page_count": len(pages),
             "evidence_score_avg": round(sum(scores) / len(scores), 4), "evidence_score_min": round(min(scores), 4),
-            "needs_review": label in ("UNKNOWN", "ERROR") or any(r["status"].startswith("REVIEW") or r["status"] == "ERROR" for r in rs),
+            "needs_review": label in ("UNKNOWN", "ERROR") or any(
+                r["status"].startswith("REVIEW")
+                or r["status"] == "ERROR"
+                or r.get("continuation_review", False)
+                for r in rs
+            ),
             "output_file": next((f["file"] for f in files if f["pages"] == pages), None),
             "page_details": detail})
     return docs

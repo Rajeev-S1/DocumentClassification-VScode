@@ -27,9 +27,13 @@ Logs are created automatically in `logs/`: `setup.log`, `start.log`, `app.log`.
         aadhaar/aadhaar_document.pdf    a multi-page Aadhaar document stays together
         blank_pages/  unknown/  errors/
 ```
-Pages are segmented into separate documents before output generation. Continuation requires document-specific evidence
-such as a matching document number, sequential page numbering, a continuation marker, or a continuing table; pages are
-not merged just because their predicted type matches. Blank, UNKNOWN, ERROR, and uncertain pages remain separate.
+Pages are segmented into separate documents before output generation. A page continues the current document when it has
+no different document-title heading, document number, or labelled identity fields (such as a customer, vendor, account,
+or invoice date), and neither page is blank or ERROR. Repeated headings of the same type without a different document
+number are continuations. Decisions compare against the whole current document, so a later conflicting number or
+identity starts a new document. Body/table mentions of document types are not title headings. A continuation page
+inherits its document's first-page type even when its own classifier score is higher. Merged UNKNOWN or very low-text
+pages set `needs_review` on the document. Totals and closing balances alone do not end a document.
 
 JSON layout: `file`, `total_pages`, `total_documents`, `pages_per_type`, `output_folder`, then `documents[]`. Each detected document
 (one or more consecutive pages of one type) has `document_type`, `pages`, `page_range`, `evidence_score_avg/min`, `needs_review`,
@@ -47,7 +51,8 @@ Logistics: Delivery Challan, E-Way Bill, Lorry Receipt | Supporting: Address Pro
 2. **Blank rule**: fewer than `min_chars` characters (and almost no ink) -> BLANK_PAGE.
 3. Weighted whole-word keywords (after removing "Not a tax invoice"-type phrases).
 4. Optional Nutrient v1 image model (zero-shot, Apache-2.0, local). Fusion: 0.40 image + 0.60 OCR evidence.
-5. **No keyword matched -> UNKNOWN** (the image model alone never decides). Evidence score below UNKNOWN_THRESHOLD (0.35) -> UNKNOWN.
+5. **No keyword matched -> UNKNOWN** (the image model alone never decides), except a clearly titled document outside the supported
+   types is classified as Others. Evidence score below UNKNOWN_THRESHOLD (0.35) -> UNKNOWN.
 6. Two types within the review margin -> REVIEW REQUIRED.
 If the image model is off or cannot load, the OCR evidence gets the full weight automatically.
 
