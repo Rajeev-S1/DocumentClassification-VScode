@@ -66,8 +66,13 @@ _CUSTOMER_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _NAME_RE = re.compile(
-    r"^\s*(?:account\s+holder(?:\s+name)?|account\s+name|holder\s+name|"
+    r"^\s*(?:consumer\s+name|customer\s+name|account\s+holder(?:\s+name)?|account\s+name|holder\s+name|"
     r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|name)\s*[:\-]\s*(.{2,80})$",
+    re.IGNORECASE,
+)
+_DOCUMENT_NUMBER_RE = re.compile(
+    r"^\s*(account|consumer|customer|document|bill)\s*"
+    r"(?:number|no\.?|#|id)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
     re.IGNORECASE,
 )
 _INVOICE_CONTINUATION_DEFAULTS = {
@@ -233,6 +238,72 @@ def _named_values(text):
         ):
             values["bank_name"] = normalize_text(bank_line)
     return values
+
+
+def _top_organization_name(text):
+    named = _named_values(text)
+    if named["bank_name"]:
+        return named["bank_name"]
+    for line in [line.strip() for line in text.splitlines() if line.strip()][:4]:
+        if document_title(line) is not None or re.search(r"[:\d]", line):
+            continue
+        words = normalize_text(line).split()
+        if (
+            2 <= len(words) <= 8
+            and (line.isupper() or line.istitle())
+            and not (_TABLE_TERMS & set(words))
+        ):
+            return normalize_text(line)
+    return None
+
+
+def _document_number_values(text):
+    return {
+        re.sub(r"\s+", "", match.group(2)).upper()
+        for line in text.splitlines()
+        for match in [_DOCUMENT_NUMBER_RE.match(line)]
+        if match
+    }
+
+
+def _unknown_title_heading(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()][:2]
+    return any(document_title(line) == "others" for line in lines)
+
+
+def _unknown_title_conflict(group, current):
+    current_text = _text(current)
+    if (
+        not group
+        or group[0].get("label") in ("BLANK_PAGE", "ERROR")
+        or current.get("label") in ("BLANK_PAGE", "ERROR")
+        or current.get("status") == "ERROR"
+        or not _unknown_title_heading(current_text)
+    ):
+        return False
+
+    group_texts = [_text(page) for page in group]
+    current_name = _named_values(current_text)["name"]
+    group_names = {
+        name for name in (_named_values(text)["name"] for text in group_texts) if name
+    }
+    if current_name and group_names and current_name not in group_names:
+        return True
+
+    current_organization = _top_organization_name(current_text)
+    group_organizations = {
+        name for name in (_top_organization_name(text) for text in group_texts) if name
+    }
+    if (
+        current_organization
+        and group_organizations
+        and current_organization not in group_organizations
+    ):
+        return True
+
+    current_numbers = _document_number_values(current_text)
+    group_numbers = set().union(*(_document_number_values(text) for text in group_texts))
+    return bool(current_numbers and group_numbers and current_numbers - group_numbers)
 
 
 def _identity_conflict(label, text_a, text_b):
@@ -631,6 +702,9 @@ def inherit_continuation_types(results, invoice_settings=None):
             current["label"] = label
             group.append(current)
         else:
+            if _unknown_title_conflict(group, current):
+                current["label"] = "others"
+                current["reason"] = "unrecognized title with conflicting document identity"
             group = [current]
     return results
 
@@ -660,7 +734,14 @@ def _continues(previous, current, invoice_settings=None, group=None):
     ):
         return False
     title = document_title(page_texts[-1])
-    if title is not None and title != label:
+    unknown_title_conflict = _unknown_title_conflict(pages, current)
+    if title is not None and title != label and not (
+        title == "others"
+        and current.get("label") != "others"
+        and not unknown_title_conflict
+    ):
+        return False
+    if unknown_title_conflict:
         return False
     if _high_confidence_new_document(label, current, page_texts[-1]):
         return False

@@ -40,7 +40,7 @@ _TITLE_TRAILING_TAGS = {
     "advice", "card", "certificate", "copy", "document", "original", "residence", "specimen",
 }
 _GENERIC_DOCUMENT_TITLE_TERMS = {
-    "certificate", "checklist", "form", "letter", "log", "memo", "minutes",
+    "bill", "certificate", "checklist", "form", "letter", "log", "memo", "minutes",
     "notice", "record", "report", "schedule", "statement", "summary",
 }
 

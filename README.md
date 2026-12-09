@@ -34,6 +34,8 @@ number are continuations. Decisions compare against the whole current document, 
 identity starts a new document. Body/table mentions of document types are not title headings. A continuation page
 inherits its document's first-page type even when its own classifier score is higher. Merged UNKNOWN or very low-text
 pages set `needs_review` on the document. Totals and closing balances alone do not end a document.
+An unrecognized title at the top starts an Others document when its organization, person name, or account/consumer/document
+number conflicts with the current group; an unheaded page with no conflicting identity can still continue the document.
 
 JSON layout: `file`, `total_pages`, `total_documents`, `pages_per_type`, `output_folder`, then `documents[]`. Each detected document
 (one or more consecutive pages of one type) has `document_type`, `pages`, `page_range`, `evidence_score_avg/min`, `needs_review`,

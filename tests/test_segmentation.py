@@ -341,6 +341,46 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(result["label"], "others")
 
+    def test_unknown_titled_utility_bill_with_conflicting_party_starts_others_document(self):
+        results = [
+            page(
+                "bank_statement",
+                "Bharat Union Bank\nSTATEMENT OF ACCOUNT\n"
+                "Account Holder: Lata Thakur\nAccount No: 141375674374722",
+            ),
+            page(
+                "address_proof",
+                "Gridline Electricity Supply\nBILL OF SUPPLY\n"
+                "Consumer Name: Kavita Mehta\nConsumer No: 5827232264",
+                status="REVIEW REQUIRED",
+            ),
+        ]
+
+        inherit_continuation_types(results)
+
+        self.assertEqual(engine.document_title("BILL OF SUPPLY"), "others")
+        self.assertEqual([result["label"] for result in results], ["bank_statement", "others"])
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
+    def test_untitled_bank_statement_page_with_same_party_and_page_footer_continues(self):
+        results = [
+            page(
+                "bank_statement",
+                "Bharat Union Bank\nAccount Holder: Lata Thakur\n"
+                "Account No: 141375674374722\nPage 1 of 2",
+            ),
+            page(
+                "bank_statement",
+                "Bharat Union Bank\nAccount Holder: Lata Thakur\n"
+                "Account No: 141375674374722\nPage 1 of 2",
+            ),
+        ]
+
+        inherit_continuation_types(results)
+
+        self.assertEqual([result["label"] for result in results], ["bank_statement", "bank_statement"])
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
     def test_inherited_unknown_or_low_text_page_sets_review_flag(self):
         examples = [
             [
