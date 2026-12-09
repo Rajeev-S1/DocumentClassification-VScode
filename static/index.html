@@ -1,205 +1,460 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Document Page Classifier</title>
-<script>document.documentElement.dataset.theme=localStorage.getItem("theme")||"light"</script>
-<style>
-:root{--bg:#ffffff;--card:#ffffff;--ink:#14141f;--muted:#6b7280;--line:#ececec;--soft:#fafafa;--accent:#f97316;--accent-hover:#ea580c;--accent-soft:#fff1e6;--accent-ink:#ffffff;--ok:#16794a;--warn:#c2410c;--bad:#b42318}
-[data-theme="dark"]{--bg:#0f1115;--card:#171a21;--ink:#f3f4f6;--muted:#9ca3af;--line:#2a2f3a;--soft:#1c2029;--accent:#fb8a3c;--accent-hover:#f97316;--accent-soft:#2b1c10;--accent-ink:#1a1006;--ok:#4ade80;--warn:#fdba74;--bad:#f87171}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.5 Inter,system-ui,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-.wrap{max-width:1180px;margin:0 auto;padding:34px 40px 60px}
-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:26px}
-h1{font-size:34px;line-height:1.15;margin:0;font-weight:700;letter-spacing:-.01em}
-.sub{color:var(--muted);font-size:19px;margin-top:4px}
-.hdr-right{display:flex;align-items:center;gap:12px}
-.icon-btn{width:52px;height:50px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);display:grid;place-items:center;cursor:pointer}
-.icon-btn:hover{border-color:var(--accent);color:var(--accent)}
-.pill{font-size:12px;padding:5px 11px;border-radius:999px;background:var(--soft);border:1px solid var(--line);color:var(--muted)}
-.pill.ready{color:var(--ok)}.pill.error,.pill.disabled{color:var(--warn)}.pill.loading{color:var(--accent)}
-.tabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;margin-bottom:18px;background:var(--card)}
-.tabs button{border:0;background:none;color:var(--muted);padding:8px 18px;border-radius:9px;font:inherit;font-weight:500;cursor:pointer}
-.tabs button.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
-section{display:none}section.active{display:block}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:26px 28px;margin-bottom:18px}
-h2{font-size:21px;margin:0 0 16px;font-weight:700}h3{font-size:13px;margin:26px 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
-.drop{border:2px dashed var(--line);background:var(--soft);border-radius:16px;min-height:190px;padding:24px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;color:var(--muted);cursor:pointer;transition:.15s}
-.drop strong{color:var(--ink);font-size:19px;font-weight:600}
-.drop.over{border-color:var(--accent);background:var(--accent-soft)}
-.btn-line{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:10px 20px;font:inherit;cursor:pointer}
-.btn-line:hover{border-color:var(--accent);color:var(--accent)}
-.btn{background:var(--accent);color:var(--accent-ink);border:0;border-radius:10px;padding:13px 24px;font:inherit;font-weight:600;cursor:pointer}
-.btn:hover:not(:disabled){background:var(--accent-hover)}.btn:disabled{opacity:.5;cursor:not-allowed}
-.row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}.row>.grow{flex:1;min-width:260px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px 18px}
-label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
-input[type=text],input[type=number],input[type=password]{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit}
-input:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
-.hint{font-size:13px;color:var(--muted);margin-top:8px}.small{font-size:12.5px;color:var(--muted)}
-.msg{font-size:14px;margin-top:10px}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
-.note{color:var(--muted);margin:16px 0 12px}
-table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:600;font-size:12.5px}
-.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:10px 0}.bar>i{display:block;height:100%;background:var(--accent);transition:width .3s}
-.chip{display:inline-block;background:var(--accent-soft);color:var(--accent);border-radius:99px;padding:3px 11px;margin:2px 5px 2px 0;font-size:12.5px;font-weight:500}
-.badge{font-size:11.5px;padding:2px 9px;border-radius:99px;border:1px solid var(--line);margin-left:6px}.badge.done{color:var(--ok)}.badge.error{color:var(--bad)}.badge.running,.badge.queued,.badge.waiting_password{color:var(--accent)}.badge.failed{color:var(--bad)}.badge.skipped{color:var(--muted)}
-.pwbox{margin-top:12px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}input[readonly]{cursor:default}
-.st-REVIEW{color:var(--warn);font-weight:600}.st-LOW{color:var(--muted)}.st-HIGH{color:var(--ok)}.lab{font-weight:600}
-code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:var(--soft);padding:1px 5px;border-radius:5px}
-details{margin-top:10px}summary{cursor:pointer;color:var(--accent);font-weight:500}a{color:var(--accent)}
-.foot{text-align:center;color:var(--muted);font-size:14px;margin-top:34px}
-#toast{position:fixed;right:22px;bottom:22px;background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none}#toast.show{opacity:1}
-@media (max-width:700px){.wrap{padding:22px 16px 50px}h1{font-size:26px}.sub{font-size:16px}}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Document Page Classifier</title>
+  <link rel="stylesheet" href="/tailwind.css" />
+  <script src="/app.js?v=3" defer></script>
 </head>
-<body>
-<div class="wrap">
-<header>
-  <div><h1>Document Page Classifier</h1><div class="sub">Classify every page of a PDF and split it into folders by document type.</div></div>
-  <div class="hdr-right"><span id="modelPill" class="pill">checking model...</span>
-    <button class="icon-btn" id="themeBtn" title="Switch light / dark" aria-label="Switch light or dark theme"></button></div>
-</header>
-<nav id="tabs" class="tabs"><button data-t="process" class="active">Process</button><button data-t="config">Configuration</button></nav>
-<main>
+<body class="antialiased selection:bg-orange-500/30 selection:text-orange-200">
+  <div class="flex min-h-screen">
+    <!-- Left Icon Rail -->
+    <aside class="hidden md:flex flex-col items-center w-16 border-r border-slate-800/80 bg-[#0d1019]/90 py-5 shrink-0 select-none">
+      <!-- Brand Emblem -->
+      <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/20 via-pink-500/20 to-indigo-500/20 border border-orange-500/30 flex items-center justify-center text-orange-400 shadow-inner mb-8" title="Document Page Classifier">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+      </div>
 
-<section id="process" class="active">
-  <div class="card"><h2>Classify documents</h2>
-    <div id="drop" class="drop"><strong>Upload a file</strong><span>PDF, PNG, JPG, TIFF or DOCX &middot; one file at a time</span><span>Drag it here, or</span><span class="btn-line">Choose file</span>
-      <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.docx" hidden></div>
-    <div id="fileList" class="small" style="margin-top:10px"></div>
-    <div class="row" style="margin-top:22px"><div class="grow"><label>Output folder (on this computer)</label><input type="text" id="outDir" readonly placeholder="No folder selected - click Browse"></div>
-      <button class="btn-line" id="browse">Browse...</button></div>
-    <div id="dirMsg" class="msg"></div>
-    <div class="note">A sub-folder named after the file is created in the output folder, with one folder per document type (for example <code>aadhaar/aadhaar_document.pdf</code>) and a document-wise <code>&lt;file name&gt;.json</code> next to it. PNG, JPG, TIFF and DOCX files are converted to PDF first. Password-protected PDF and Word files ask for the password.</div>
-    <button class="btn" id="start" disabled>Start classification</button> <span id="startMsg" class="msg"></span></div>
-  <h3>Progress &amp; results</h3><div id="jobList"></div>
-</section>
+      <!-- Rail Nav Icons -->
+      <nav class="flex flex-col gap-3 items-center flex-1">
+        <button id="rail-process-btn" data-action="tab" data-tab="process" title="Process Documents" class="w-10 h-10 rounded-xl flex items-center justify-center transition-all bg-orange-500/15 text-orange-400 border border-orange-500/40">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
+          </svg>
+        </button>
 
-<section id="config">
-  <div class="card"><h2>Configuration</h2>
-    <div class="grid">
-      <div><label>IMAGE_WEIGHT</label><input type="number" id="IMAGE_WEIGHT" step="0.05" min="0" max="1"></div>
-      <div><label>OCR_WEIGHT</label><input type="number" id="OCR_WEIGHT" step="0.05" min="0" max="1"></div>
-      <div><label>UNKNOWN_THRESHOLD</label><input type="number" id="UNKNOWN_THRESHOLD" step="0.05" min="0" max="1"></div>
-      <div><label>REVIEW_MARGIN</label><input type="number" id="REVIEW_MARGIN" step="0.01" min="0" max="1"></div>
+        <button data-action="scroll-stream" title="Classification Stream" class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-all">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+          </svg>
+        </button>
+
+        <button id="rail-config-btn" data-action="tab" data-tab="configuration" title="Configuration" class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-all">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          </svg>
+        </button>
+
+        <button type="button" data-action="open-folders" title="Output Folder Structure" class="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-200 hover:bg-slate-800/70 transition-all">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+          </svg>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="flex-1 flex flex-col min-w-0">
+      <div class="max-w-[1440px] w-full mx-auto px-4 sm:px-7 py-6 flex-1">
+        <!-- Top Header -->
+        <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5">
+          <div>
+            <div class="flex flex-wrap items-center gap-3">
+              <h1 class="font-display text-2xl sm:text-3xl font-extrabold tracking-tight title-gradient">
+                Document Page Classifier
+              </h1>
+              <span class="px-2.5 py-0.5 text-[11px] font-medium rounded-full bg-slate-800/90 text-slate-300 border border-slate-700/80">
+                AI-Powered &bull; Hybrid Vision + OCR
+              </span>
+            </div>
+            <p class="text-sm text-slate-400 mt-1">
+              Intelligent multi-page document classification, page-splitting, and folder organization.
+            </p>
+          </div>
+
+          <!-- Top-right Status Badge ONLY (Light/Dark toggle removed) -->
+          <div class="self-start sm:self-center">
+            <div id="model-status" aria-live="polite" class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#131622] border border-emerald-500/30 shadow-[0_0_20px_rgba(16,185,129,0.12)]">
+              <span class="relative flex h-2.5 w-2.5">
+                <span class="model-ping animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                <span class="model-dot relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-400"></span>
+              </span>
+              <span class="model-label text-xs font-medium text-slate-200">Checking image model...</span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Tab Navigation Pills -->
+        <div class="inline-flex items-center gap-1.5 p-1.5 rounded-xl bg-[#131622] border border-slate-800/90 mb-6">
+          <button id="tab-btn-process" data-action="tab" data-tab="process" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white btn-gradient transition-all">
+            <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+              <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
+            </svg>
+            Process
+          </button>
+          <button id="tab-btn-configuration" data-action="tab" data-tab="configuration" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            Configuration
+          </button>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- TAB 1: PROCESS VIEW                                             -->
+        <!-- =============================================================== -->
+        <main id="view-process" class="space-y-6">
+          <div id="job-list" class="hidden flex-wrap gap-2 mb-4" aria-label="Jobs"></div>
+        <div id="jobs-load-message" role="status"></div>
+
+        <!-- Top Two-Column Grid -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            <!-- Left Card: Upload & Source File -->
+            <section class="lg:col-span-5 glow-border-card p-5 sm:p-6 flex flex-col justify-between shadow-xl">
+              <div>
+                <div class="flex items-center justify-between mb-4">
+                  <h2 class="font-display text-base sm:text-lg font-bold text-white">Upload &amp; Source File</h2>
+                  <span class="text-[11px] font-mono text-slate-400">Multiple-file queue</span>
+                </div>
+
+                <!-- Drag and Drop Zone -->
+                <div id="dropzone" class="group relative rounded-xl border border-dashed border-slate-700 hover:border-orange-500/70 bg-[#0e111b]/90 hover:bg-[#151928] transition-all p-5 text-center cursor-pointer">
+                  <input id="file-input" type="file" multiple hidden aria-label="Choose documents" class="hidden" />
+                  <div class="mx-auto w-10 h-10 rounded-full bg-slate-800/90 group-hover:bg-orange-500/15 text-slate-300 group-hover:text-orange-400 flex items-center justify-center mb-2.5 transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                    </svg>
+                  </div>
+                  <p class="text-sm font-medium text-slate-200">
+                    Drag and drop files here
+                  </p>
+                  <p class="text-xs text-slate-400 mt-1">or choose multiple files · <span id="accepted-formats">Loading accepted file types...</span></p>
+                  <button id="choose-files" type="button" class="mt-3 px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors">
+                    Choose files
+                  </button>
+                </div>
+                <div id="upload-queue" class="mt-3.5 space-y-2" aria-live="polite"></div>
+
+                <!-- Output Folder Input -->
+                <div class="mt-4">
+                  <label for="output-folder" class="block text-xs font-medium text-slate-400 mb-1.5">
+                    Output folder (on this computer)
+                  </label>
+                  <div class="flex items-center gap-2">
+                    <input
+                      id="output-folder"
+                      type="text"
+                      readonly
+                      placeholder="Choose an output folder"
+                      class="flex-1 min-w-0 px-3.5 py-2 rounded-xl bg-[#0e111b] border border-slate-800 text-xs sm:text-sm font-mono text-slate-200 focus:outline-none focus:border-orange-500/70"
+                    />
+                    <button id="browse-button" type="button" data-action="browse" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-medium border border-slate-700 transition-colors shrink-0">
+                      Browse...
+                    </button>
+                  </div>
+                </div>
+                <div id="folder-message" class="mt-2 text-xs text-slate-400" role="status"></div>
+
+                <!-- Workflow Helper Description -->
+                <p class="mt-3.5 text-xs leading-relaxed text-slate-400">
+                  A sub-folder named after the file is created in the output folder, with one folder per document type (for example
+                  <code class="px-1.5 py-0.5 rounded bg-slate-800/90 text-orange-300 font-mono text-[11px]">aadhaar/aadhaar_document.pdf</code>)
+                  and a document-wise
+                  <code class="px-1.5 py-0.5 rounded bg-slate-800/90 text-cyan-300 font-mono text-[11px]">&lt;file name&gt;.json</code>
+                  next to it. PNG, JPG, TIFF and DOCX files are converted to PDF first. Password-protected PDF and Word files ask for the password.
+                </p>
+              </div>
+
+              <!-- CTA Row -->
+              <div class="mt-5 pt-4 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+                <button id="start-button" type="button" data-action="start" disabled class="btn-gradient inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white">
+                  <svg id="start-btn-icon" class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
+                  </svg>
+                  <span>Start classification</span>
+                </button>
+                <span id="start-message" class="text-xs text-slate-400" role="status"></span>
+              </div>
+            </section>
+
+            <!-- Right Card: PROGRESS & RESULTS -->
+            <section id="progress-card" class="lg:col-span-7 rounded-2xl bg-[#131622] border border-slate-800/90 p-5 sm:p-6 flex flex-col justify-between shadow-xl" aria-label="Progress and results"><p class="text-sm text-slate-400">Choose files and an output folder to start a classification job.</p></section>
+          </div>
+
+          <!-- Bottom Full-Width Card: Page-by-Page Classification Stream -->
+          <section id="stream-section" class="rounded-2xl bg-[#131622] border border-slate-800/90 shadow-xl overflow-hidden">
+            <div class="p-5 sm:px-6 border-b border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <h2 id="stream-heading" class="font-display text-base sm:text-lg font-bold text-white">
+                  Classification Stream
+                </h2>
+                <span id="stream-heading-count" class="text-xs text-slate-400">No selected job</span>
+                <span id="filter-indicator" class="hidden px-2.5 py-0.5 rounded-full text-xs font-medium bg-orange-500/15 text-orange-300 border border-orange-500/30"></span>
+                <button id="stream-clear-filter" type="button" data-action="clear-filter" class="hidden text-xs font-medium text-orange-400 hover:text-orange-300">Clear filter</button>
+              </div>
+
+              <!-- Search & Status Filter Controls -->
+              <div class="flex flex-wrap items-center gap-2.5">
+                <div class="relative">
+                  <svg class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                  <input
+                    id="stream-search"
+                    type="text"
+                    placeholder="Search page, type, or OCR keyword..."
+                    class="pl-9 pr-3.5 py-1.5 rounded-xl bg-[#0e111b] border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-orange-500/70 w-60"
+                  />
+                </div>
+
+                <select id="status-filter"  class="px-3 py-1.5 rounded-xl bg-[#0e111b] border border-slate-800 text-xs text-slate-200 focus:outline-none focus:border-orange-500/70">
+                  <option value="ALL">All Statuses</option>
+                  <option value="HIGH">High</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="REVIEW">Review</option>
+                  <option value="LOW">Low</option>
+                  <option value="ERROR">Error</option>
+                  <option value="UNKNOWN">Unknown</option>
+                  <option value="BLANK">Blank</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Responsive Table -->
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-800/90 bg-[#0e111b]/70 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <th class="py-3.5 px-5 w-28">Page</th>
+                    <th class="py-3.5 px-4 w-44">Result</th>
+                    <th class="py-3.5 px-4 w-32">Evidence Score</th>
+                    <th class="py-3.5 px-4 w-40">Status</th>
+                    <th class="py-3.5 px-4">Note</th>
+                    <th class="py-3.5 px-4 w-24 text-right">Time</th>
+                    <th class="py-3.5 px-5 w-28 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="stream-body" class="divide-y divide-slate-800/60 text-xs sm:text-sm">
+                  <!-- Populated dynamically via JS -->
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </main>
+
+        <!-- =============================================================== -->
+        <!-- TAB 2: CONFIGURATION VIEW                                       -->
+        <!-- =============================================================== -->
+        <main id="view-configuration" class="hidden space-y-6">
+          <section class="glow-border-card p-6 sm:p-8 shadow-xl max-w-5xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-5 border-b border-slate-800/80">
+              <div>
+                <h2 class="font-display text-xl font-bold text-white">Configuration</h2>
+                <p class="text-xs sm:text-sm text-slate-400 mt-0.5">
+                  Adjust hybrid Vision + OCR scoring weights and confidence thresholds for classification runs.
+                </p>
+              </div>
+              <button type="button" data-action="reset-config" class="self-start sm:self-center px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors">
+                Reset Defaults
+              </button>
+            </div>
+
+            <!-- 4 Input Cards Grid -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
+              <!-- IMAGE_WEIGHT -->
+              <div class="rounded-xl bg-[#0e111b] border border-slate-800 p-4 flex flex-col justify-between">
+                <label for="IMAGE_WEIGHT" class="block font-mono text-xs font-semibold tracking-wide text-orange-400 uppercase mb-2">
+                  IMAGE_WEIGHT
+                </label>
+                <input
+                  id="IMAGE_WEIGHT"
+                  type="number"
+                  step="0.05"
+                  min="0"
+                  max="1"
+                  value="0.4"
+                  class="config-input w-full px-3.5 py-2.5 rounded-xl bg-[#131622] border border-slate-700/90 font-mono text-base font-semibold text-white"
+                />
+                <span class="text-[11px] text-slate-500 mt-2">Default: 0.40 (40%)</span>
+              </div>
+
+              <!-- OCR_WEIGHT -->
+              <div class="rounded-xl bg-[#0e111b] border border-slate-800 p-4 flex flex-col justify-between">
+                <label for="OCR_WEIGHT" class="block font-mono text-xs font-semibold tracking-wide text-pink-400 uppercase mb-2">
+                  OCR_WEIGHT
+                </label>
+                <input
+                  id="OCR_WEIGHT"
+                  type="number"
+                  step="0.05"
+                  min="0"
+                  max="1"
+                  value="0.6"
+                  class="config-input w-full px-3.5 py-2.5 rounded-xl bg-[#131622] border border-slate-700/90 font-mono text-base font-semibold text-white"
+                />
+                <span class="text-[11px] text-slate-500 mt-2">Default: 0.60 (60%)</span>
+              </div>
+
+              <!-- UNKNOWN_THRESHOLD -->
+              <div class="rounded-xl bg-[#0e111b] border border-slate-800 p-4 flex flex-col justify-between">
+                <label for="UNKNOWN_THRESHOLD" class="block font-mono text-xs font-semibold tracking-wide text-cyan-400 uppercase mb-2">
+                  UNKNOWN_THRESHOLD
+                </label>
+                <input
+                  id="UNKNOWN_THRESHOLD"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="1"
+                  value="0.35"
+                  class="config-input w-full px-3.5 py-2.5 rounded-xl bg-[#131622] border border-slate-700/90 font-mono text-base font-semibold text-white"
+                />
+                <span class="text-[11px] text-slate-500 mt-2">Default: 0.35 (35%)</span>
+              </div>
+
+              <!-- REVIEW_MARGIN -->
+              <div class="rounded-xl bg-[#0e111b] border border-slate-800 p-4 flex flex-col justify-between">
+                <label for="REVIEW_MARGIN" class="block font-mono text-xs font-semibold tracking-wide text-indigo-400 uppercase mb-2">
+                  REVIEW_MARGIN
+                </label>
+                <input
+                  id="REVIEW_MARGIN"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="1"
+                  value="0.08"
+                  class="config-input w-full px-3.5 py-2.5 rounded-xl bg-[#131622] border border-slate-700/90 font-mono text-base font-semibold text-white"
+                />
+                <span class="text-[11px] text-slate-500 mt-2">Default: 0.08 (8%)</span>
+              </div>
+            </div>
+
+            <!-- Weight Sum Validation Warning -->
+            <div id="weight-warning" class="hidden mt-4 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-300 flex items-center gap-2.5">
+              <svg class="w-4 h-4 shrink-0 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <span id="weight-warning-text">Warning: IMAGE_WEIGHT + OCR_WEIGHT currently sums to 0.00. Recommended sum is 1.00.</span>
+            </div>
+
+            <!-- Exact Explanatory Helper Text -->
+            <div class="mt-5 p-4 rounded-xl bg-[#0e111b]/90 border border-slate-800/90 text-xs sm:text-sm leading-relaxed text-slate-300">
+              <strong class="text-slate-100">IMAGE_WEIGHT / OCR_WEIGHT:</strong> how much the image model and the OCR keywords count in the final score.
+              <strong class="text-slate-100">UNKNOWN_THRESHOLD:</strong> a page whose best score is below this becomes UNKNOWN.
+              <strong class="text-slate-100">REVIEW_MARGIN:</strong> if the top two types are closer than this, the page is marked REVIEW REQUIRED. Changes apply to the next job.
+            </div>
+
+            <div id="config-message" class="mt-3 text-xs text-slate-400" role="status"></div>
+
+          <!-- Save Button + Confirmation Banner -->
+            <div class="mt-6 flex flex-wrap items-center gap-4">
+              <button type="button" data-action="save-config" class="btn-gradient px-6 py-2.5 rounded-xl text-sm font-semibold text-white">
+                Save configuration
+              </button>
+
+              <div id="saved-banner" class="hidden flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-medium text-emerald-300">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+                <span>Configuration saved. Changes will apply to the next job.</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Required Disclaimer Footer Note -->
+          <p class="text-xs text-slate-400 text-center max-w-5xl">
+            Results are evidence for review, not a guarantee; check uncertain items manually.
+          </p>
+        </main>
+      </div>
     </div>
-    <div class="hint">IMAGE_WEIGHT / OCR_WEIGHT: how much the image model and the OCR keywords count in the final score. UNKNOWN_THRESHOLD: a page whose best score is below this becomes UNKNOWN. REVIEW_MARGIN: if the top two types are closer than this, the page is marked REVIEW REQUIRED. Changes apply to the next job.</div>
   </div>
-  <div class="row"><button class="btn" id="saveCfg">Save configuration</button><span id="cfgMsg" class="msg"></span></div>
-</section>
-</main>
-<p class="foot">Results are evidence for review, not a guarantee; check uncertain items manually.</p>
-</div>
-<div id="toast"></div>
 
-<script>
-const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let CFG=null, CATS=null, tracked=[], files=[];
-const MOON='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
-const SUN='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-function applyTheme(t){document.documentElement.dataset.theme=t;localStorage.setItem("theme",t);$("#themeBtn").innerHTML=t==="dark"?SUN:MOON}
-$("#themeBtn").onclick=()=>applyTheme(document.documentElement.dataset.theme==="dark"?"light":"dark");
-applyTheme(document.documentElement.dataset.theme||"light");
-function updateStart(){$("#start").disabled=!(files.length&&$("#outDir").value.trim())}
+  <!-- ===================================================================== -->
+  <!-- MODAL 1: PAGE EVIDENCE & OCR BREAKDOWN PREVIEW                        -->
+  <!-- ===================================================================== -->
+  <div id="page-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" role="presentation">
+    <div class="glow-border-card max-w-2xl w-full p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="page-modal-title">
+      <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-800">
+        <div>
+          <div class="flex items-center gap-2.5">
+            <span id="page-modal-number" class="font-mono text-xs font-bold px-2.5 py-0.5 rounded-md bg-orange-500/15 text-orange-300 border border-orange-500/30">Page</span>
+            <h3 id="page-modal-title" class="font-display text-lg font-bold text-white">Page details</h3>
+          </div>
+          <p id="page-modal-subtitle" class="text-xs text-slate-400 mt-1"></p>
+        </div>
+        <button data-action="close-modal" data-modal="page-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
 
-async function api(path,opts={}){
-  const r=await fetch(path,opts); let d=null; try{d=await r.json()}catch(e){}
-  if(!r.ok) throw new Error((d&&(d.detail||d.message))||("Request failed ("+r.status+")"));
-  return d;
-}
-function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");setTimeout(()=>e.classList.remove("show"),2400)}
-const name=l=>(CATS.display[l]||l);
+      <div class="mt-4 space-y-4 text-xs sm:text-sm">
+        <!-- Score Breakdown Grid -->
+        <div class="grid grid-cols-3 gap-3">
+          <div class="p-3 rounded-xl bg-[#0e111b] border border-slate-800">
+            <div class="text-[11px] text-slate-400">Combined Evidence</div>
+            <div id="page-modal-score" class="font-mono text-base font-bold text-emerald-400 mt-0.5">?</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#0e111b] border border-slate-800">
+            <div class="text-[11px] text-slate-400">Vision Model Score</div>
+            <div id="page-modal-image-score" class="font-mono text-base font-bold text-cyan-300 mt-0.5">?</div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#0e111b] border border-slate-800">
+            <div class="text-[11px] text-slate-400">Status Flag</div>
+            <div id="page-modal-status" class="mt-1"></div>
+          </div>
+        </div>
 
-/* ---------- tabs ---------- */
-$("#tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
-  $$("#tabs button").forEach(x=>x.classList.toggle("active",x===b));
-  $$("main>section").forEach(s=>s.classList.toggle("active",s.id===b.dataset.t));
-});
+        <!-- Assigned Folder Path -->
+        <div class="p-3.5 rounded-xl bg-[#0e111b] border border-slate-800">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Assigned Output Folder &amp; Split PDF</div>
+          <div id="page-modal-folder" class="font-mono text-xs text-orange-300 break-all"></div>
+        </div>
 
-/* ---------- model status ---------- */
-async function pollHealth(){try{const h=await api("/api/health");const m=h.image_model;const p=$("#modelPill");
-  const txt={ready:"Image model: ready",loading:"Image model: loading...",disabled:"Image model: off (OCR keywords only)",error:"Image model: unavailable (OCR keywords only)",idle:"Image model: not loaded"}[m.state]||m.state;
-  p.textContent=txt;p.className="pill "+m.state;p.title=m.message||"";}catch(e){$("#modelPill").textContent="Backend not reachable"}}
-setInterval(pollHealth,4000);
+        <!-- Classification Evidence & OCR Keywords -->
+        <div class="p-3.5 rounded-xl bg-[#0e111b] border border-slate-800">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">OCR &amp; Vision Evidence Breakdown</div>
+          <p id="page-modal-reason" class="text-xs leading-relaxed text-slate-200"></p>
+        </div>
 
-/* ---------- process tab ---------- */
-const EXT=[".pdf",".png",".jpg",".jpeg",".tif",".tiff",".docx"];
-const drop=$("#drop"),fileInput=$("#file");
-drop.onclick=()=>fileInput.click();
-["dragover","dragenter"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over")}));
-["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over")}));
-drop.addEventListener("drop",e=>setFiles(e.dataTransfer.files)); fileInput.onchange=()=>setFiles(fileInput.files);
-function setFiles(fl){const arr=[...fl],m=$("#fileList");files=[];
-  if(arr.length>1){m.className="msg bad";m.textContent="Please upload one file at a time."}
-  else if(arr.length===1&&!EXT.some(x=>arr[0].name.toLowerCase().endsWith(x))){m.className="msg bad";m.textContent="Accepted formats: PDF, PNG, JPG, TIFF or DOCX."}
-  else if(arr.length===1){files=[arr[0]];m.className="small";m.innerHTML="&#128196; "+esc(arr[0].name)+" <span class='small'>("+(arr[0].size/1048576).toFixed(2)+" MB)</span>"}
-  else m.textContent="";
-  fileInput.value="";updateStart()}
-$("#browse").onclick=async()=>{const m=$("#dirMsg"),b=$("#browse");b.disabled=true;m.textContent="A folder window is opening on this computer...";m.className="msg";
-  try{const r=await api("/api/browse-folder",{method:"POST"});
-    if(r.path){$("#outDir").value=r.path;m.textContent=r.message+" ("+r.path+")";m.className="msg ok"}else{m.textContent=r.message;m.className="msg bad"}}
-  catch(e){m.textContent=e.message;m.className="msg bad"}finally{b.disabled=false;updateStart()}};
-$("#start").onclick=async()=>{const m=$("#startMsg");
-  if(!files.length){m.textContent="Choose a file.";m.className="msg bad";return}
-  if(!$("#outDir").value.trim()){m.textContent="Choose an output folder with Browse.";m.className="msg bad";return}
-  const fd=new FormData();fd.append("file",files[0]);fd.append("output_dir",$("#outDir").value.trim());
-  $("#start").disabled=true;m.textContent="Uploading...";m.className="msg";
-  try{const r=await api("/api/jobs",{method:"POST",body:fd});tracked.unshift(r.id);
-    m.textContent=r.status==="waiting_password"?"This file is password protected: enter its password below.":"Started.";m.className="msg ok";files=[];$("#fileList").textContent="";poll()}
-  catch(e){m.textContent=e.message;m.className="msg bad"}finally{updateStart()}};
-$("#jobList").addEventListener("click",async e=>{const go=e.target.closest(".pw-go"),sk=e.target.closest(".pw-skip");if(!go&&!sk)return;const id=(go||sk).dataset.id;
-  try{if(go){const inp=$(`.pw-input[data-id="${id}"]`);if(!inp.value){toast("Enter the password.");return}
-      await api(`/api/jobs/${id}/password`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({password:inp.value})});inp.value="";delete pwKeep[id]}
-    else await api(`/api/jobs/${id}/skip`,{method:"POST"});
-    poll()}catch(err){toast(err.message)}});
-$("#jobList").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.classList.contains("pw-input"))e.target.closest(".pwbox").querySelector(".pw-go").click()});
-const pwKeep={};
-function savePw(){$$(".pw-input").forEach(i=>pwKeep[i.dataset.id]={v:i.value,f:document.activeElement===i})}
-function restorePw(){$$(".pw-input").forEach(i=>{const k=pwKeep[i.dataset.id];if(k){i.value=k.v;if(k.f)i.focus()}})}
+        <!-- Simulated Extracted Text Snippet -->
+        <div class="p-3.5 rounded-xl bg-[#0b0d14] border border-slate-800/90">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Extracted OCR Text Excerpt</div>
+          <pre id="page-modal-ocr" class="font-mono text-[11px] leading-relaxed text-slate-300 whitespace-pre-wrap"></pre>
+        </div>
+      </div>
 
-const open_={};
-function statusClass(s){return s.startsWith("REVIEW")?"st-REVIEW":s.startsWith("HIGH")?"st-HIGH":s.startsWith("LOW")||s.startsWith("BLANK")?"st-LOW":""}
-function jobCard(j){
-  const pct=j.total_pages?Math.round(100*j.done_pages/j.total_pages):0;
-  let h=`<div class="card" data-id="${j.id}"><div class="row" style="justify-content:space-between"><div><b>${esc(j.filename)}</b> <span class="badge ${j.status}">${j.status.replace("_"," ")}</span>${j.converted_with?` <span class="small">converted to PDF (${esc(j.converted_with)})</span>`:""}</div><span class="small">${j.total_pages?j.done_pages+"/"+j.total_pages+" pages":""}${j.seconds?" &middot; "+j.seconds+" s":""}</span></div>`;
-  if(["queued","running","done"].includes(j.status))h+=`<div class="bar"><i style="width:${j.status==="done"?100:pct}%"></i></div>`;
-  if(j.status==="waiting_password")h+=`<div class="pwbox"><div>This file is password protected. Enter its password to continue.</div>
-    <div class="row" style="margin-top:10px"><div class="grow"><input type="password" class="pw-input" data-id="${j.id}" placeholder="Password" autocomplete="off"></div>
-    <button class="btn pw-go" data-id="${j.id}">Enter password</button><button class="btn-line pw-skip" data-id="${j.id}">Skip this file</button></div>
-    <div class="small" style="margin-top:8px">${j.tries_left} ${j.tries_left===1?"try":"tries"} left</div></div>`;
-  h+=Object.entries(j.counts||{}).map(([l,n])=>`<span class="chip">${esc(name(l))}: ${n}</span>`).join("");
-  if(j.error)h+=`<div class="msg bad">${esc(j.error)}</div>`;
-  if(j.status==="done"){
-    h+=`<h3>Output</h3><div class="small">Folder: <code>${esc(j.job_dir)}</code><br>JSON (document-wise): <code>${esc(j.json_report)}</code> &middot; <a href="/api/jobs/${j.id}/report">download</a></div>
-    <table><tr><th>Folder</th><th>File</th><th>Pages</th></tr>${(j.files||[]).map(f=>`<tr><td>${esc(f.folder)}</td><td><code>${esc(f.file)}</code></td><td>${f.pages.join(", ")}</td></tr>`).join("")}</table>`}
-  if((j.pages||[]).length){
-    h+=`<details ${open_[j.id]?"open":""} data-id="${j.id}"><summary>Page-by-page result (${j.pages.length})</summary><table><tr><th>Page</th><th>Result</th><th>Evidence score</th><th>Status</th><th>Note</th><th>Time</th></tr>`;
-    h+=j.pages.map(p=>`<tr><td>${p.page}</td><td class="lab">${esc(name(p.label))}</td><td>${(p.evidence_score*100).toFixed(1)}%</td><td class="${statusClass(p.status)}">${esc(p.status)}</td>
-      <td class="small">${esc(p.reason||"")}${p.matched&&Object.keys(p.matched).length?"<br>"+Object.entries(p.matched).slice(0,3).map(([l,m])=>esc(name(l))+": "+esc(Object.keys(m).slice(0,5).join(", "))).join("<br>"):""}${p.image_top&&p.image_top.length?"<br>image: "+esc(name(p.image_top[0][0]))+" "+(p.image_top[0][1]*100).toFixed(0)+"%":""}</td><td class="small">${(p.total_time||0).toFixed(1)}s</td></tr>`).join("");
-    h+=`</table></details>`}
-  return h+`</div>`}
-async function poll(){
-  const box=$("#jobList");let busy=false;
-  const list=[];for(const id of tracked){try{list.push(await api("/api/jobs/"+id))}catch(e){}}
-  savePw();box.innerHTML=list.map(jobCard).join("")||'<div class="small">No jobs yet.</div>';restorePw();
-  $$("details",box).forEach(d=>d.addEventListener("toggle",()=>open_[d.dataset.id]=d.open));
-  busy=list.some(j=>j.status==="queued"||j.status==="running"); if(busy)setTimeout(poll,1200)}
+      <div class="mt-5 pt-4 border-t border-slate-800 flex justify-end">
+        <button data-action="close-modal" data-modal="page-modal" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white transition-colors">
+          Close Preview
+        </button>
+      </div>
+    </div>
+  </div>
 
-/* ---------- configuration tab (4 values) ---------- */
-const CFG_KEYS=["IMAGE_WEIGHT","OCR_WEIGHT","UNKNOWN_THRESHOLD","REVIEW_MARGIN"];
-function bind(){CFG_KEYS.forEach(k=>$("#"+k).value=CFG[k])}
-$("#saveCfg").onclick=async()=>{const m=$("#cfgMsg"),body={};CFG_KEYS.forEach(k=>body[k]=parseFloat($("#"+k).value));
-  try{CFG=await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});bind();
-    m.textContent="Saved. It applies to the next job.";m.className="msg ok";toast("Configuration saved")}catch(e){m.textContent=e.message;m.className="msg bad"}};
+  <div id="folder-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" role="presentation">
+    <section class="glow-border-card max-w-2xl w-full p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="folder-modal-title">
+      <div class="flex items-start justify-between gap-4 pb-4 border-b border-slate-800">
+        <div><h3 id="folder-modal-title" class="font-display text-base font-bold text-white">Output folder structure</h3><p id="folder-modal-path" class="text-xs text-slate-400 mt-1 font-mono break-all"></p></div>
+        <button type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" data-action="close-modal" data-modal="folder-modal" aria-label="Close folder structure">x</button>
+      </div>
+      <div id="folder-tree" class="mt-4 max-h-[65vh] overflow-y-auto space-y-2" aria-live="polite"></div>
+      <div class="mt-5 pt-4 border-t border-slate-800 flex justify-end"><button type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white" data-action="close-modal" data-modal="folder-modal">Close</button></div>
+    </section>
+  </div>
 
-/* ---------- init ---------- */
-updateStart();
-(async()=>{try{[CATS,CFG]=await Promise.all([api("/api/categories"),api("/api/config")]);bind();pollHealth();
-  try{const lf=await api("/api/last-folder");if(lf.path){$("#outDir").value=lf.path;updateStart()}}catch(e){}
-  const hist=await api("/api/jobs");const act=hist.filter(j=>["queued","running","waiting_password"].includes(j.status)).map(j=>j.id);if(act.length){tracked=act;poll()}}
-  catch(e){$("#startMsg").textContent="Cannot reach the backend: "+e.message;$("#startMsg").className="msg bad"}})();
-</script>
+  <!-- ===================================================================== -->
+  <!-- MODAL 3: JSON MANIFEST PREVIEW                                        -->
+  <!-- ===================================================================== -->
+  <div id="json-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4" role="presentation">
+    <div class="rounded-2xl bg-[#131622] border border-slate-700 max-w-2xl w-full p-5 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="json-modal-title">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h3 id="json-modal-title" class="font-display text-base font-bold text-white font-mono">Job JSON report</h3>
+        <button type="button" class="text-slate-400 hover:text-white text-sm" data-action="close-modal" data-modal="json-modal">Close</button>
+      </div>
+      <a id="json-download" class="btn-gradient inline-flex px-4 py-2 rounded-xl text-xs font-semibold text-white mt-3" href="#" download>Download JSON</a>
+      <pre id="json-content" class="mt-3 p-3.5 rounded-xl bg-[#0b0d14] border border-slate-800 font-mono text-[11px] text-cyan-300 max-h-96 overflow-y-auto"></pre>
+    </div>
+  </div>
+
+<div id="toast" class="fixed bottom-5 right-5 z-50 max-w-md translate-y-2 px-4 py-3 rounded-xl bg-[#131622] border border-slate-700 shadow-2xl text-sm text-slate-100 opacity-0 pointer-events-none transition-all" role="status" aria-live="polite"></div>
 </body>
 </html>
