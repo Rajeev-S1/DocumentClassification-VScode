@@ -5,7 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Document Page Classifier</title>
   <link rel="stylesheet" href="/tailwind.css" />
-  <script src="/app.js?v=3" defer></script>
+  <style>
+    #page-modal [role="dialog"] {
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      width: min(1000px, calc(100vw - 2rem));
+      max-height: 90vh;
+    }
+
+    #page-modal-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    #page-modal-ocr {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 12px;
+      line-height: 1.35;
+      white-space: pre;
+      overflow-x: auto;
+      overflow-y: auto;
+      max-height: 60vh;
+      tab-size: 4;
+    }
+
+    #json-content {
+      white-space: pre;
+      overflow-x: auto;
+    }
+  </style>
+  <script src="/app.js?v=4" defer></script>
 </head>
 <body class="antialiased selection:bg-orange-500/30 selection:text-orange-200">
   <div class="flex min-h-screen">
@@ -386,7 +417,7 @@
         </button>
       </div>
 
-      <div class="mt-4 space-y-4 text-xs sm:text-sm">
+      <div id="page-modal-body" class="mt-4 space-y-4 text-xs sm:text-sm">
         <!-- Score Breakdown Grid -->
         <div class="grid grid-cols-3 gap-3">
           <div class="p-3 rounded-xl bg-[#0e111b] border border-slate-800">

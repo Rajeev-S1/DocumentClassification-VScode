@@ -67,15 +67,28 @@ _INVOICE_COMPLETION_RE = re.compile(
 _INVOICE_LABELLED_ID_RE = (
     r"\b(?:(?:tax\s+)?invoice|bill)\s*(?:number\b|no\b\.?|#)\s*[:#\-]?\s*([A-Z0-9][A-Z0-9./\-]{2,})",
 )
+_PARTY_SEPARATOR = r"(?:[ \t]*:[ \t]*|[ \t]*[-\u2013\u2014][ \t]*|[ \t]{2,})"
+_PARTY_CAPTION_VALUE_RE = re.compile(
+    r"\b(?:signature|stamp|seal|acceptance|approved|authori[sz]ed|receiver|prepared)\b",
+    re.IGNORECASE,
+)
+_COPY_MARKER_RE = re.compile(
+    r"^\s*(?:(?:original|duplicate|triplicate|quadruplicate)"
+    r"(?:\s+(?:for|copy)\b.*)?|(?:customer|office|transporter)\s+copy)\s*$",
+    re.IGNORECASE,
+)
 _CUSTOMER_LABEL_RE = re.compile(
-    r"^\s*(?:bill\s*to|billed\s*to|sold\s*to|issued\s*to|customer(?:\s*name)?)\s*[:\-]?\s*(.{0,100})$",
+    r"^\s*(?:bill\s*to|billed\s*to|sold\s*to|issued\s*to|customer(?:\s*name)?)"
+    + _PARTY_SEPARATOR
+    + r"(.{0,100})$",
     re.IGNORECASE,
 )
 _NAME_RE = re.compile(
     r"^\s*(?:consumer\s+name|customer\s+name|account\s+holder(?:\s+name)?|account\s+name|holder\s+name|"
     r"name\s+of\s+(?:the\s+)?(?:account\s+)?holder|billed\s+to|issued\s+to|bill\s+to|sold\s+to|"
     r"buyer|consumer|customer|name(?!\s+of\s+(?:father|mother|spouse|guardian)\b))"
-    r"\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
+    + _PARTY_SEPARATOR
+    + r"(.{2,100})$",
     re.IGNORECASE,
 )
 _INVOICE_CONTINUATION_DEFAULTS = {
@@ -98,11 +111,14 @@ _HEADER_VALUE_PATTERNS = {
         r"^\s*(?:bill\s*to|billed\s*to|sold\s*to|issued\s*to|customer(?:\s+name)?|"
         r"consumer(?:\s+name)?|account\s+holder(?:\s+name)?|account\s+name|holder\s+name|buyer|"
         r"name(?!\s+of\s+(?:father|mother|spouse|guardian)\b))"
-        r"\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
+        + _PARTY_SEPARATOR
+        + r"(.{2,100})$",
         re.IGNORECASE,
     ),
     "vendor": re.compile(
-        r"^\s*(?:vendor(?:\s+name)?|supplier(?:\s+name)?|seller)\s*(?::\s*|[-\u2013\u2014]\s*|\s+)(.{2,100})$",
+        r"^\s*(?:vendor(?:\s+name)?|supplier(?:\s+name)?|seller)"
+        + _PARTY_SEPARATOR
+        + r"(.{2,100})$",
         re.IGNORECASE,
     ),
     "invoice_date": re.compile(
@@ -152,6 +168,26 @@ _TITLE_CONNECTORS = {
 }
 
 
+def _is_valid_document_identifier(value):
+    normalized = re.sub(r"[^A-Z0-9]", "", value.upper())
+    return bool(
+        re.search(r"\d", normalized)
+        and normalized not in {"INVOICE", "NO", "NUMBER", "DATE", "AMOUNT", "ID", "BILL"}
+    )
+
+
+def _invoice_table_header_index(lines):
+    for index, line in enumerate(lines[:12]):
+        normalized = normalize_text(line)
+        if (
+            re.search(r"\binvoice\s+(?:no|number)\b", normalized)
+            and re.search(r"\binvoice\s+date\b", normalized)
+            and re.search(r"\binvoice\s+amount\b", normalized)
+        ):
+            return index
+    return None
+
+
 def _text(page):
     text = page.get("ocr_text", "")
     if text:
@@ -165,11 +201,18 @@ def _text(page):
 
 def _identifier(label, text):
     if label == "invoice":
-        return extract_invoice_number(text)
+        lines = text.splitlines()
+        table_header_index = _invoice_table_header_index(lines)
+        if table_header_index is not None:
+            text = "\n".join(lines[:table_header_index])
+        identifier = extract_invoice_number(text)
+        return identifier if identifier and _is_valid_document_identifier(identifier) else None
     for pattern in _IDENTIFIER_PATTERNS.get(label, ()):
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
             identifier = re.sub(r"\s+", "", match.group(1)).upper()
+            if not _is_valid_document_identifier(identifier):
+                continue
             if label == "aadhaar" and (not identifier.isdigit() or len(identifier) != 12):
                 continue
             return identifier
@@ -182,12 +225,18 @@ def _distinct_identifiers(label, text):
         if label == "invoice" else _IDENTIFIER_PATTERNS.get(label, ())
     )
     values = []
-    for line in text.splitlines():
+    lines = text.splitlines()
+    table_header_index = _invoice_table_header_index(lines) if label == "invoice" else None
+    for index, line in enumerate(lines):
+        if table_header_index is not None and index >= table_header_index:
+            continue
         if label == "invoice" and re.search(r"\b(?:original|against)\s+invoice\b", line, re.IGNORECASE):
             continue
         for pattern in patterns:
             for match in re.finditer(pattern, line, re.IGNORECASE):
                 identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                if not _is_valid_document_identifier(identifier):
+                    continue
                 if label == "aadhaar" and (not identifier.isdigit() or len(identifier) != 12):
                     continue
                 if not any(
@@ -198,10 +247,17 @@ def _distinct_identifiers(label, text):
     if label == "invoice":
         for pattern in patterns:
             for match in re.finditer(pattern, text, re.IGNORECASE):
+                if (
+                    table_header_index is not None
+                    and text.count("\n", 0, match.start()) >= table_header_index
+                ):
+                    continue
                 context = text[max(0, match.start() - 40):match.end()]
                 if re.search(r"\b(?:original|against)\s+invoice\b", context, re.IGNORECASE):
                     continue
                 identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                if not _is_valid_document_identifier(identifier):
+                    continue
                 if not any(fuzzy_equal(identifier, existing) for existing in values):
                     values.append(identifier)
         if document_title(text) == "invoice":
@@ -213,9 +269,20 @@ def _distinct_identifiers(label, text):
                 )
                 if match:
                     identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                    if not _is_valid_document_identifier(identifier):
+                        continue
                     if not any(fuzzy_equal(identifier, existing) for existing in values):
                         values.append(identifier)
     return values
+
+
+def _is_valid_party_value(value):
+    value = value.strip()
+    return (
+        len(value) >= 3
+        and re.search(r"[A-Za-z]", value) is not None
+        and _PARTY_CAPTION_VALUE_RE.search(value) is None
+    )
 
 
 def _distinct_person_names(text, minimum_characters):
@@ -225,7 +292,10 @@ def _distinct_person_names(text, minimum_characters):
         if not match:
             continue
         name = normalize_text(match.group(1))
-        if len(re.sub(r"[^a-z0-9]", "", name)) < minimum_characters:
+        if (
+            not _is_valid_party_value(name)
+            or len(re.sub(r"[^a-z0-9]", "", name)) < minimum_characters
+        ):
             continue
         if name not in values:
             values.append(name)
@@ -271,7 +341,9 @@ def _named_values(text):
             r"\bpage\s+\d+\s+(?:of|/)\s+\d+\b", "", line, flags=re.IGNORECASE
         )
         if name_match and values["name"] is None:
-            values["name"] = normalize_text(name_match.group(1))
+            name = normalize_text(name_match.group(1))
+            if _is_valid_party_value(name):
+                values["name"] = name
         if bank_match and values["bank_name"] is None:
             values["bank_name"] = normalize_text(bank_match.group(1))
         elif (
@@ -291,7 +363,8 @@ def _top_organization_name(text):
     lines = [line.strip() for line in text.splitlines() if line.strip()][:8]
     for index, line in enumerate(lines):
         if (
-            document_title(line) is not None
+            _COPY_MARKER_RE.match(line)
+            or document_title(line) is not None
             or any(pattern.search(line) for pattern in _DOCUMENT_HEADER_ID_PATTERNS.values())
             or any(pattern.match(line) for pattern in _HEADER_VALUE_PATTERNS.values())
         ):
@@ -321,11 +394,17 @@ def _top_organization_name(text):
 
 def _document_number_values(text):
     values = {}
-    for line in [line for line in text.splitlines() if line.strip()][:12]:
+    lines = [line for line in text.splitlines() if line.strip()][:12]
+    invoice_table_header = _invoice_table_header_index(lines)
+    for index, line in enumerate(lines):
+        if invoice_table_header is not None and index >= invoice_table_header:
+            continue
         for field, pattern in _DOCUMENT_HEADER_ID_PATTERNS.items():
             match = pattern.search(line)
             if match:
-                values.setdefault(field, set()).add(re.sub(r"\s+", "", match.group(1)).upper())
+                identifier = re.sub(r"\s+", "", match.group(1)).upper()
+                if _is_valid_document_identifier(identifier):
+                    values.setdefault(field, set()).add(identifier)
     return values
 
 
@@ -450,7 +529,11 @@ def _header_values(text):
             match = pattern.match(line)
             if match:
                 value = normalize_text(match.group(1))
-                if value and field not in values:
+                if (
+                    value
+                    and field not in values
+                    and (field not in {"customer", "vendor"} or _is_valid_party_value(value))
+                ):
                     values[field] = value
     return values
 
@@ -458,18 +541,22 @@ def _header_values(text):
 def _title_like_top_line(text):
     if document_title(text) is not None:
         return True
-    lines = [line.strip() for line in text.splitlines() if line.strip()][:2]
-    for line in lines:
-        words = normalize_text(line).split()
-        if (
-            2 <= len(words) <= 8
-            and not re.search(r"[:\d]", line)
-            and (line.isupper() or line.istitle())
-            and any(word in _TITLE_HEADING_WORDS for word in words)
-            and not (_TITLE_CONNECTORS & set(words))
-            and not (_TABLE_TERMS & set(words))
-        ):
-            return True
+    lines = [line.strip() for line in text.splitlines() if line.strip()][:6]
+    invoice_table_header = _invoice_table_header_index(lines)
+    for index, line in enumerate(lines):
+        if invoice_table_header is not None and index >= invoice_table_header:
+            continue
+        for segment in re.split(r"[ \t]{2,}", line):
+            words = normalize_text(segment).split()
+            if (
+                2 <= len(words) <= 8
+                and not re.search(r"[:\d]", segment)
+                and (segment.isupper() or segment.istitle())
+                and any(word in _TITLE_HEADING_WORDS for word in words)
+                and not (_TITLE_CONNECTORS & set(words))
+                and not (_TABLE_TERMS & set(words))
+            ):
+                return True
     return False
 
 
@@ -512,7 +599,10 @@ def _invoice_customer(text, minimum_chars):
             if candidate and not re.match(r"^[A-Z][A-Z .]+[:#]", candidate, re.IGNORECASE):
                 value = candidate
         value = normalize_text(value)
-        if len(re.sub(r"[^a-z0-9]", "", value)) >= minimum_chars:
+        if (
+            _is_valid_party_value(value)
+            and len(re.sub(r"[^a-z0-9]", "", value)) >= minimum_chars
+        ):
             return value
     return None
 

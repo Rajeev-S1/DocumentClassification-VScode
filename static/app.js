@@ -852,6 +852,42 @@
     if (state.returnFocus instanceof HTMLElement && state.returnFocus.isConnected) state.returnFocus.focus();
   }
 
+  function formatOcrExcerptForDisplay(text) {
+    const lines = String(text).split(/\r\n|\n|\r/);
+    const isBlank = (line) => line.trim() === "";
+    const blankCount = lines.filter(isBlank).length;
+    const hasAdjacentContentLines = lines.some(
+      (line, index) => index > 0 && !isBlank(line) && !isBlank(lines[index - 1]),
+    );
+
+    if (lines.length && blankCount / lines.length > 0.4 && !hasAdjacentContentLines) {
+      return lines.filter((line, index) => (
+        !isBlank(line)
+        || index === 0
+        || index === lines.length - 1
+        || isBlank(lines[index - 1])
+        || isBlank(lines[index + 1])
+      )).join("\n");
+    }
+
+    const formatted = [];
+    for (let index = 0; index < lines.length;) {
+      if (!isBlank(lines[index])) {
+        formatted.push(lines[index]);
+        index += 1;
+        continue;
+      }
+
+      let end = index + 1;
+      while (end < lines.length && isBlank(lines[end])) end += 1;
+      const blankLineCount = end - index;
+      const keepCount = blankLineCount >= 3 ? 1 : blankLineCount;
+      formatted.push(...lines.slice(index, index + keepCount));
+      index = end;
+    }
+    return formatted.join("\n");
+  }
+
   function openPageDetails(pageNumber) {
     const job = selectedJob();
     const page = (Array.isArray(job?.pages) ? job.pages : []).find((item) => int(item.page) === pageNumber);
@@ -888,7 +924,9 @@
     $("#page-modal-status").innerHTML = `<span class="inline-flex rounded-full border px-2.5 py-1 text-[10px] font-semibold ${statusBadgeClasses(page.status)}">${esc(page.status || "Unknown")}</span>`;
     $("#page-modal-folder").textContent = folderPath;
     $("#page-modal-reason").textContent = evidence || "No reason or evidence details were returned.";
-    $("#page-modal-ocr").textContent = excerpt || "No OCR text was returned for this page.";
+    $("#page-modal-ocr").textContent = formatOcrExcerptForDisplay(
+      excerpt || "No OCR text was returned for this page.",
+    );
     showModal("page-modal");
   }
 

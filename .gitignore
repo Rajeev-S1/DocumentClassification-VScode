@@ -10,3 +10,9 @@ node_modules/
 .vscode/
 .DS_Store
 Thumbs.db
+*.pdf
+*.xlsx
+Continuation_Tests/
+Testing documents/
+batch_output/
+document_page_classifier.html

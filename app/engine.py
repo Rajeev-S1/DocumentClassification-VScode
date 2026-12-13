@@ -51,6 +51,17 @@ _GENERIC_DOCUMENT_TITLE_TERMS = {
 
 
 def _title_line_match(line, normalized, phrase, match):
+    prefix = normalized[:match.start()].strip()
+    if re.search(
+        r"\b(?:not\s+(?:a|for)(?:\s+tax)?|instead\s+of(?:\s+a)?|against)\s*$",
+        prefix,
+    ):
+        return False
+    following = normalized[match.end():].strip().split()
+    if match.start() == 0:
+        if len(phrase.split()) == 1 and (":" in line or re.search(r"\d", line)):
+            return False
+        return not following or following[0] not in _TITLE_FIELD_SUFFIXES
     if ":" in line or re.search(r"\d", line):
         return False
     words = re.findall(r"[A-Za-z]+", line)
@@ -69,7 +80,6 @@ def _title_line_match(line, normalized, phrase, match):
         )
     ):
         return False
-    following = normalized[match.end():].strip().split()
     if following and following[0] in _TITLE_FIELD_SUFFIXES:
         return False
     return True
@@ -90,38 +100,83 @@ def _generic_document_title(lines):
     return None
 
 
+def _shared_column_document_title(lines):
+    right_column_segments = [
+        re.split(r"[ \t]{2,}", line.strip())[-1]
+        for line in lines
+    ]
+    matches = []
+    for start in range(len(right_column_segments)):
+        for end in range(start + 2, min(start + 4, len(right_column_segments) + 1)):
+            combined = normalize_text(" ".join(right_column_segments[start:end]))
+            for label, phrases in DOCUMENT_TITLES.items():
+                for phrase in phrases:
+                    phrase = normalize_text(phrase)
+                    if len(phrase.split()) < 2:
+                        continue
+                    pattern = r"(?<![a-z0-9])" + r"\s+".join(
+                        map(re.escape, phrase.split())
+                    ) + r"(?![a-z0-9])"
+                    match = re.match(pattern + r"(?:\s|$)", combined)
+                    following = combined[match.end():].split() if match else []
+                    if match and (
+                        not following or following[0] not in _TITLE_FIELD_SUFFIXES
+                    ):
+                        matches.append((start, -len(phrase), label))
+    return min(matches)[2] if matches else None
+
+
 def document_title(raw_text):
-    """Find the earliest supported document title in the first eight OCR lines."""
-    lines = str(raw_text).splitlines()[:8]
+    """Find the earliest supported document title in the first six OCR lines."""
+    lines = str(raw_text).splitlines()[:6]
     for line in lines:
-        normalized = normalize_text(line)
-        compact_normalized = normalized.replace(" ", "")
-        candidates = []
-        for label, phrases in DOCUMENT_TITLES.items():
-            is_reference_line = any(
-                re.search(
-                    r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, normalize_text(reference).split())) + r"(?![a-z0-9])",
-                    normalized,
+        segments = re.split(r"[ \t]{2,}", line.strip())
+        for segment in segments:
+            normalized = normalize_text(segment)
+            compact_normalized = normalized.replace(" ", "")
+            candidates = []
+            for label, phrases in DOCUMENT_TITLES.items():
+                is_reference_line = any(
+                    re.search(
+                        r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, normalize_text(reference).split())) + r"(?![a-z0-9])",
+                        normalized,
+                    )
+                    for reference in REFERENCE_KEYWORDS.get(label, {})
                 )
-                for reference in REFERENCE_KEYWORDS.get(label, {})
-            )
-            if is_reference_line:
-                continue
-            for phrase in phrases:
-                phrase = normalize_text(phrase)
-                match = re.search(
-                    r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, phrase.split())) + r"(?![a-z0-9])",
-                    normalized,
-                )
-                if match and _title_line_match(line, normalized, phrase, match):
-                    candidates.append((match.start(), -len(phrase), label))
-                elif not match and len(phrase.replace(" ", "")) >= 5 and compact_normalized.endswith(phrase.replace(" ", "")):
-                    candidates.append((len(normalized) - len(phrase), -len(phrase), label))
-        po_title = re.search(r"(?<![A-Z0-9])PO\s*#", line, re.IGNORECASE)
-        if po_title:
-            candidates.append((po_title.start(), -4, "purchase_order"))
-        if candidates:
-            return min(candidates)[2]
+                for phrase in phrases:
+                    phrase = normalize_text(phrase)
+                    if (
+                        len(phrase.split()) == 1
+                        and len(normalized.split()) == 1
+                        and len(segments) > 1
+                    ):
+                        continue
+                    phrase_pattern = r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, phrase.split())) + r"(?![a-z0-9])"
+                    match = re.search(phrase_pattern, normalized)
+                    if (
+                        match
+                        and match.start() == 0
+                        and _title_line_match(segment, normalized, phrase, match)
+                    ):
+                        candidates.append((match.start(), -len(phrase), label))
+                    elif (
+                        not is_reference_line
+                        and match
+                        and _title_line_match(segment, normalized, phrase, match)
+                    ):
+                        candidates.append((match.start(), -len(phrase), label))
+                    elif (
+                        not match
+                        and not is_reference_line
+                        and len(phrase.replace(" ", "")) >= 5
+                        and compact_normalized.endswith(phrase.replace(" ", ""))
+                    ):
+                        candidates.append((len(normalized) - len(phrase), -len(phrase), label))
+            po_title = re.search(r"(?<![A-Z0-9])PO\s*#", segment, re.IGNORECASE)
+            if po_title:
+                candidates.append((po_title.start(), -4, "purchase_order"))
+            if candidates:
+                return min(candidates)[2]
 
     # Some extractors place a multi-word heading on separate lines, sometimes
     # with address or registration text between its words.
@@ -164,6 +219,9 @@ def document_title(raw_text):
             candidates.append((line_indexes[0], -len(phrase), label))
     if candidates:
         return min(candidates)[2]
+    shared_column_title = _shared_column_document_title(lines)
+    if shared_column_title:
+        return shared_column_title
     return _generic_document_title(lines)
 
 
@@ -535,9 +593,18 @@ def decide(
     if text_scores:
         text_label = max(text_scores, key=text_scores.get)
         text_score = text_scores[text_label]
-        if title_label == "others" and text_label == "others":
-            status = "HIGH EVIDENCE" if text_score >= t["high"] else "MEDIUM EVIDENCE" if text_score >= t["medium"] else "LOW EVIDENCE"
-            return "others", text_score, status, "document title is outside the supported types"
+        if title_label in LABELS:
+            status = (
+                "HIGH EVIDENCE" if text_scores[title_label] >= t["high"]
+                else "MEDIUM EVIDENCE" if text_scores[title_label] >= t["medium"]
+                else "LOW EVIDENCE"
+            )
+            reason = (
+                "document title is outside the supported types"
+                if title_label == "others"
+                else "document title identifies the page type"
+            )
+            return title_label, text_scores[title_label], status, reason
         if (
             title_label == text_label and text_score >= 0.90
         ) or (
@@ -644,6 +711,8 @@ def classify_page(image, cfg, extraction=None):
     compact = norm.replace(" ", "")
     receipt_bonus = _receipt_bonus_applies(norm, compact, title_label)
     text_override = (
+        title_label in LABELS
+    ) or (
         title_label == text_label and ocr_scores[text_label] >= 0.90
     ) or (
         receipt_bonus and text_label == "receipt" and ocr_scores[text_label] >= 0.90

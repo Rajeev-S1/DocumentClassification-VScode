@@ -209,6 +209,40 @@ class SegmentPagesTests(unittest.TestCase):
         self.assertIsNone(engine.document_title(text))
         self.assertIsNone(engine.document_title(address_text))
 
+    def test_title_phrases_on_shared_lines_are_detected_but_body_mentions_are_not(self):
+        examples = {
+            "DELIVERY CHALLAN                            Goods sent against a tax invoice": "delivery_challan",
+            "SAI GANESH ROADLINES        CONSIGNMENT NOTE / LORRY RECEIPT   Consignor's Copy": "lorry_receipt",
+            "Please review the delivery challan and confirm the goods received.": None,
+        }
+        for text, expected in examples.items():
+            with self.subTest(text=text):
+                self.assertEqual(engine.document_title(text), expected)
+
+    def test_titled_challan_lorry_receipt_and_vendor_agreement_split(self):
+        results = [
+            page("delivery_challan", "DELIVERY CHALLAN  Goods sent against an invoice"),
+            page("lorry_receipt", "SAI GANESH ROADLINES  CONSIGNMENT NOTE / LORRY RECEIPT  Consignor's Copy"),
+            page("vendor_agreement", "VENDOR AGREEMENT  Terms and conditions"),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1], [2]])
+
+    def test_title_type_wins_over_generic_logistics_keywords(self):
+        text = (
+            "DELIVERY CHALLAN                            Goods sent against a tax invoice\n"
+            "Consignor: Acme Logistics\nConsignee: Northwind Stores\n"
+            "Transporter: Roadways Ltd\nVehicle No: TRK12345\nQuantity: 10"
+        )
+        with (
+            patch("app.engine.run_ocr", return_value=(text, [])),
+            patch("app.engine.ink_ratio", return_value=0.2),
+            patch.object(engine.IMAGE, "state", "unavailable"),
+        ):
+            result = engine.classify_page(Image.new("RGB", (100, 100), "white"), DEFAULT_CONFIG)
+
+        self.assertEqual(result["label"], "delivery_challan")
+
     def test_supported_title_with_descriptor_remains_supported(self):
         self.assertEqual(
             engine.document_title("ADDRESS PROOF - RESIDENCE CERTIFICATE"),
@@ -422,6 +456,35 @@ class SegmentPagesTests(unittest.TestCase):
 
         self.assertEqual(segment_pages(results), [[0, 1]])
 
+    def test_payment_advice_continues_through_invoice_rows(self):
+        results = [
+            page(
+                "payment_proof",
+                "PAYMENT CONFIRMATION ADVICE\nTransaction ID: TX10001\n"
+                "Payment Date: 01 Jan 2026\nAmount Paid: 500",
+            ),
+            page(
+                "invoice",
+                "Invoice No   Invoice Date   Invoice Amount\n"
+                "INV-10001    01 Jan 2026    200\n"
+                "INV-10002    02 Jan 2026    300",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_untitled_invoice_with_own_number_and_party_starts_new_document(self):
+        results = [
+            page("invoice", "Tax Invoice\nInvoice Number: INV-10001\nBill To: Acme"),
+            page(
+                "invoice",
+                "Invoice Number: INV-20001\nBill To: Northwind\n"
+                "Invoice Date: 02 Jan 2026",
+            ),
+        ]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
+
     def test_page_three_conflict_is_checked_against_page_one(self):
         results = [
             page("invoice", "Invoice Number: INV-10001\nBill To: Acme"),
@@ -476,6 +539,34 @@ class SegmentPagesTests(unittest.TestCase):
         for results in examples:
             with self.subTest(pages=[result["ocr_text"] for result in results]):
                 self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_purchase_order_continues_through_vendor_signature_caption(self):
+        results = [
+            page(
+                "purchase_order",
+                "PURCHASE ORDER\nVendor: Kaveri Office Systems Pvt Ltd\n"
+                "PO Number: PO-30001\nGrand Total: 100",
+            ),
+            page(
+                "invoice",
+                "Grand Total: 100\nVendor acceptance signature",
+            ),
+        ]
+
+        inherit_continuation_types(results)
+
+        self.assertEqual([result["label"] for result in results], ["purchase_order", "purchase_order"])
+        self.assertEqual(segment_pages(results), [[0, 1]])
+
+    def test_purchase_order_with_different_vendor_still_splits(self):
+        first = (
+            "PURCHASE ORDER\nPO Number: PO-30001\n"
+            "Vendor: Kaveri Office Systems Pvt Ltd\nOrder Date: 01 Jan 2026"
+        )
+        second = first.replace("Kaveri Office Systems Pvt Ltd", "Other Traders LLP")
+        results = [page("purchase_order", first), page("purchase_order", second)]
+
+        self.assertEqual(segment_pages(results), [[0], [1]])
 
     def test_unknown_title_outside_supported_types_is_classified_as_others(self):
         text = "EQUIPMENT MAINTENANCE REPORT\nReport No: MR-2026-118\nSite: Example"
